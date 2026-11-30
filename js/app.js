@@ -190,7 +190,7 @@
     return { work, stage, repo, st };
   }
 
-  const BADGE = { new: ['b-new', 'nuevo'], mod: ['b-mod', 'modificado'], del: ['b-del', 'borrado'], untr: ['b-untr', 'sin seguimiento'], conf: ['b-conf', 'conflicto'] };
+  const BADGE = { new: ['b-new', 'A', 'nuevo'], mod: ['b-mod', 'M', 'modificado'], del: ['b-del', 'D', 'borrado'], untr: ['b-untr', '??', 'sin seguimiento'], conf: ['b-conf', '!', 'conflicto'] };
 
   function renderAreas() {
     const s = S();
@@ -202,7 +202,7 @@
         ${items.length ? items.map(f => {
           const b = BADGE[f.badge];
           const cls = ['file', f.badge === 'clean' && 'clean', f.gone && 'gone', ui.flashes.has(`${area}:${f.path}`) && 'flash'].filter(Boolean).join(' ');
-          return `<button class="${cls}" data-area="${area}" data-path="${esc(f.path)}" ${f.gone ? 'disabled' : ''}><span class="fname">${esc(f.path)}</span>${b ? `<span class="badge ${b[0]}">${b[1]}</span>` : ''}</button>`;
+          return `<button class="${cls}" data-area="${area}" data-path="${esc(f.path)}" title="${esc(f.path)}${b ? ' · ' + b[2] : ''}" ${f.gone ? 'disabled' : ''}><span class="fname">${esc(f.path)}</span>${b ? `<span class="badge ${b[0]}">${b[1]}</span>` : ''}</button>`;
         }).join('') : `<p class="area-empty">${empty}</p>`}
       </div>`;
     $('areas').innerHTML =
@@ -391,6 +391,8 @@
     const hb = $('hint-btn'); if (hb) hb.addEventListener('click', () => { showHint(); focusInput(); });
     const rb = $('restart-btn'); if (rb) rb.addEventListener('click', () => { startMission(m.id); welcome(); renderAll(); focusInput(); });
     [$('cert-btn'), $('cert-btn-2')].forEach(b => b && b.addEventListener('click', openCert));
+    const focus = el.querySelector(".m-done") || el.querySelector(".m-steps li.now");
+    if (focus && ui.justDone.size && matchMedia("(min-width: 1000px)").matches) focus.scrollIntoView({ block: "nearest", behavior: "smooth" });
     ui.justDone = new Set();
   }
 
@@ -623,6 +625,18 @@
     }
   });
   out.addEventListener('mouseup', () => { if (!String(window.getSelection())) focusInput(); });
+
+  // Pulsar un comando de la guía lo copia en la consola (sin ejecutarlo: escribir es parte de aprender).
+  document.querySelector('.guide').addEventListener('click', ev => {
+    const c = ev.target.closest('code');
+    if (!c) return;
+    const text = c.textContent.trim();
+    if (!/^(git|edit|echo|ls|cat|touch|rm|mv|nano|vim)\b/.test(text)) return;
+    const hole = text.indexOf('<');
+    input.value = hole >= 0 ? text.slice(0, hole) : text;
+    focusInput();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
 
   /* ══════════════ Barra superior ══════════════ */
   document.querySelectorAll('.mode-tab').forEach(b => b.addEventListener('click', () => {

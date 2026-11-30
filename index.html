@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=1">
+  <link rel="stylesheet" href="css/app.css?v=4">
 </head>
 <body>
 
@@ -41,21 +41,31 @@
   </header>
 
   <main class="workspace">
-    <div class="col col-left">
 
-      <!-- Misión actual -->
+    <!-- Guía: misión actual o modo libre -->
+    <aside class="guide" aria-label="Guía">
       <section class="mission" id="mission" aria-live="polite"></section>
 
-      <!-- Modo libre: sugerencias -->
       <section class="free-intro" id="free-intro" hidden>
         <div>
-          <h2>Modo libre</h2>
+          <h2>🧪 Modo libre</h2>
           <p>Tres textos clásicos y una consola. Prueba lo que quieras: nada sale de tu navegador y puedes reiniciar cuando te apetezca.</p>
         </div>
         <div class="suggest" id="suggest"></div>
+        <div class="free-tips">
+          <p><b>Ideas para experimentar</b></p>
+          <ul>
+            <li>Edita un texto con <code>edit quijote.txt</code> y mira el diff.</li>
+            <li>Crea una rama, cambia la misma línea en las dos y fusiónalas para provocar un conflicto.</li>
+            <li>Haz <code>git reset --hard HEAD~1</code> y recupera el commit con <code>git reflog</code>.</li>
+            <li>Guarda cambios a medias con <code>git stash</code> y recupéralos con <code>git stash pop</code>.</li>
+          </ul>
+          <p class="panel-note">Pulsa cualquier comando para copiarlo en la consola.</p>
+        </div>
       </section>
+    </aside>
 
-      <!-- Consola -->
+    <!-- Consola -->
       <section class="console" aria-label="Consola">
         <div class="console-bar">
           <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -68,21 +78,21 @@
           <input id="console-input" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Comando">
         </form>
       </section>
-    </div>
 
-    <div class="col col-right">
+    <!-- Lo visual: áreas, historial e inspector -->
+    <div class="visual">
 
       <!-- Tres áreas -->
       <section class="panel areas" aria-label="Áreas de git">
         <header class="panel-head">
           <h3>Las tres áreas</h3>
-          <span class="panel-note">Pulsa un archivo para ver su contenido</span>
+          <span class="panel-note legend"><b class="badge b-untr">??</b> sin seguir <b class="badge b-new">A</b> nuevo <b class="badge b-mod">M</b> modificado <b class="badge b-del">D</b> borrado <b class="badge b-conf">!</b> conflicto</span>
         </header>
         <div class="areas-grid" id="areas"></div>
       </section>
 
       <!-- Grafo -->
-      <section class="panel" aria-label="Historial">
+      <section class="panel history" aria-label="Historial">
         <header class="panel-head">
           <h3>Historial</h3>
           <span class="panel-note">Clic: ver commit · Mayús+clic: comparar dos</span>
@@ -132,6 +142,7 @@
         <button class="icon-btn" id="cheat-close" aria-label="Cerrar">✕</button>
       </header>
       <div class="cheat-body" id="cheat-body"></div>
+      <p class="panel-note">Hecho por <a href="../">Rubén García Barco</a> · Textos de dominio público: Cervantes, Calderón, Manrique y Bécquer</p>
     </div>
   </dialog>
 
@@ -155,11 +166,11 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="js/texts.js?v=1"></script>
-  <script src="js/docs.js?v=1"></script>
-  <script src="js/git.js?v=1"></script>
-  <script src="js/missions.js?v=1"></script>
-  <script src="js/graph.js?v=1"></script>
-  <script src="js/app.js?v=1"></script>
+  <script src="js/texts.js?v=4"></script>
+  <script src="js/docs.js?v=4"></script>
+  <script src="js/git.js?v=4"></script>
+  <script src="js/missions.js?v=4"></script>
+  <script src="js/graph.js?v=4"></script>
+  <script src="js/app.js?v=4"></script>
 </body>
 </html>
