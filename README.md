@@ -1,0 +1,71 @@
+# Dojo.git
+
+Un dojo para aprender git escribiendo comandos de verdad. Tecleas en una consola como si fuera una terminal y ves en directo qué le pasa a cada archivo y a cada commit.
+
+- **Misiones:** siete retos guiados, del primer commit a rescatar un commit perdido con el reflog. Cada paso se comprueba solo, hay pistas y, al terminar todas, un certificado descargable.
+- **Modo libre:** una carpeta con tres textos clásicos y toda la libertad para crear ramas, fusionarlas o romperlo todo.
+- **Las tres áreas:** directorio de trabajo, staging y repositorio, con cada archivo marcado como nuevo, modificado, borrado, sin seguimiento o en conflicto.
+- **Historial:** grafo con ramas, fusiones, tags, HEAD y los commits huérfanos que solo recuerda el reflog. Mayús+clic compara dos commits.
+- **Diferencias** línea a línea, con lo que cambia dentro de cada línea resaltado.
+- **Explicaciones:** tras cada comando, una línea cuenta qué ha pasado por dentro. Se pueden desactivar.
+
+| Misión | Qué enseña |
+|---|---|
+| 🌱 Tu primer commit | `init`, `status`, `add`, `commit` y las tres áreas |
+| 🔍 Ver las diferencias | `diff` y `diff --staged` |
+| ↩️ Deshacer sin miedo | `restore` y `restore --staged` |
+| 🌿 Ramas | `branch`, `switch` y cómo HEAD sigue a la rama |
+| 🔀 Fusionar ramas | `merge`: fast-forward y fusión de tres bandas |
+| ⚔️ Resolver un conflicto | Marcadores de conflicto, `add` y commit de fusión |
+| 🕵️ El commit perdido | `reflog`, `reset --hard` y `reset --soft` |
+
+## Comandos
+
+`init`, `config`, `status`, `add`, `commit` (`-m`, `-a`, `--amend`, `--allow-empty`), `log` (`--oneline`, `--graph`, `--all`, `-n`, rangos `a..b`), `diff` (`--staged`, entre commits, por archivo), `show` (también `rev:archivo`), `blame`, `reflog`, `restore`, `reset` (`--soft`, `--mixed`, `--hard`), `revert`, `rm`, `mv`, `clean`, `branch`, `switch`, `checkout` (incluida HEAD desacoplada), `merge` (con conflictos y `--abort`), `tag`, `stash` (`push`, `pop`, `apply`, `list`, `show`, `drop`) y `help`.
+
+Las revisiones admiten hashes cortos, ramas, tags, `HEAD~2`, `HEAD^2` y `HEAD@{1}`.
+
+En la consola también hay `ls`, `cat`, `echo "…" > archivo`, `echo "…" >> archivo`, `touch`, `rm`, `mv`, `edit` (abre un editor), `clear`, `history` y `pista`. Los comandos se encadenan con `&&`, y Tab autocompleta.
+
+Próximamente: `rebase`, `cherry-pick` y un remoto simulado (`push`, `pull`, `fetch`, `clone`).
+
+## Cómo funciona
+
+El motor imita el modelo de datos de git: blobs y commits identificados por SHA-1, ramas y tags como simples punteros, HEAD, índice y reflog. El hash de cada blob es el mismo que daría `git hash-object`. Las fusiones son de tres bandas, a partir del ancestro común, y los diffs se calculan con LCS.
+
+Los mensajes imitan a los de git en español. Todo el estado es JSON y se guarda solo en `localStorage`: nada sale del navegador.
+
+```
+index.html             maquetación
+css/app.css            estilos (comparte paleta y tema con el portfolio)
+js/texts.js            textos de dominio público
+js/docs.js             ayuda de cada comando y chuleta
+js/git.js              motor de git, sin DOM: se puede probar con Node
+js/missions.js         misiones: escenario, pasos comprobables y pistas
+js/graph.js            disposición del grafo por carriles y dibujo en SVG
+js/app.js              interfaz, editor y certificado
+tests/                 pruebas del motor y de las misiones
+```
+
+Textos: Cervantes (*Don Quijote*), Calderón (*La vida es sueño*), Jorge Manrique (*Coplas por la muerte de su padre*) y Bécquer (*Rimas*).
+
+## Ejecutar
+
+Es una página estática: sírvela con cualquier servidor local.
+
+```bash
+npx serve .        # o: python -m http.server
+```
+
+## Pruebas
+
+```bash
+node tests/git.test.js
+node tests/missions.test.js
+```
+
+Las del motor comprueban el SHA-1 con vectores de referencia, el hash de los blobs frente a git real, y cada comando: ramas, fast-forward, fusión con conflicto, `reset`, `reflog`, `stash`, `blame`... Las de misiones resuelven cada misión con su solución y verifican que todos los pasos se marcan.
+
+## Publicar una versión nueva
+
+GitHub Pages deja que el navegador guarde los archivos 10 minutos. Si cambias el JS o el CSS, **sube el número `?v=` de los `<link>` y `<script>` en `index.html`** para que nadie reciba una mezcla de archivos nuevos y viejos.

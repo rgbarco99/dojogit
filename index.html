@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dojo.git — aprende git practicando</title>
+  <meta name="description" content="Simulador de git en el navegador: una consola, un grafo de commits y misiones para aprender git paso a paso.">
+  <script>
+    /* Tema compartido con el portfolio (misma clave) — antes de pintar para evitar parpadeo */
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('portfolio-theme'); } catch (e) {}
+      if (!t) t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/app.css?v=1">
+</head>
+<body>
+
+  <header class="topbar">
+    <a class="brand" href="./">
+      <span class="brand-mark" aria-hidden="true">🥋</span>
+      <span>Dojo<span class="grad">.git</span></span>
+    </a>
+    <nav class="modes" role="tablist" aria-label="Modo">
+      <button class="mode-tab" role="tab" data-mode="missions" aria-selected="true">🎯 Misiones</button>
+      <button class="mode-tab" role="tab" data-mode="free" aria-selected="false">🧪 Modo libre</button>
+    </nav>
+    <div class="topbar-actions">
+      <button class="ghost-btn" id="cheat-open" title="Chuleta de comandos">📜 <span class="lbl">Chuleta</span></button>
+      <button class="ghost-btn" id="explain-toggle" aria-pressed="true" title="Explicar qué hace cada comando">💡 <span class="lbl">Explicaciones</span></button>
+      <a class="ghost-link" href="../projects.html">← Portfolio</a>
+      <button id="theme-toggle" class="icon-btn" aria-label="Cambiar tema" title="Cambiar tema">
+        <span class="i-sun" aria-hidden="true">☀</span><span class="i-moon" aria-hidden="true">☾</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <div class="col col-left">
+
+      <!-- Misión actual -->
+      <section class="mission" id="mission" aria-live="polite"></section>
+
+      <!-- Modo libre: sugerencias -->
+      <section class="free-intro" id="free-intro" hidden>
+        <div>
+          <h2>Modo libre</h2>
+          <p>Tres textos clásicos y una consola. Prueba lo que quieras: nada sale de tu navegador y puedes reiniciar cuando te apetezca.</p>
+        </div>
+        <div class="suggest" id="suggest"></div>
+      </section>
+
+      <!-- Consola -->
+      <section class="console" aria-label="Consola">
+        <div class="console-bar">
+          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+          <span class="console-title">estudiante@dojo: ~/dojo</span>
+          <button class="console-btn" id="reset-btn" title="Vuelve a empezar desde cero">↺ Reiniciar</button>
+        </div>
+        <div class="console-out" id="console-out" role="log"></div>
+        <form class="console-in" id="console-form" autocomplete="off">
+          <label class="prompt" for="console-input" id="prompt"></label>
+          <input id="console-input" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Comando">
+        </form>
+      </section>
+    </div>
+
+    <div class="col col-right">
+
+      <!-- Tres áreas -->
+      <section class="panel areas" aria-label="Áreas de git">
+        <header class="panel-head">
+          <h3>Las tres áreas</h3>
+          <span class="panel-note">Pulsa un archivo para ver su contenido</span>
+        </header>
+        <div class="areas-grid" id="areas"></div>
+      </section>
+
+      <!-- Grafo -->
+      <section class="panel" aria-label="Historial">
+        <header class="panel-head">
+          <h3>Historial</h3>
+          <span class="panel-note">Clic: ver commit · Mayús+clic: comparar dos</span>
+        </header>
+        <div class="graph" id="graph"></div>
+      </section>
+
+      <!-- Inspector -->
+      <section class="panel inspector" aria-label="Inspector">
+        <header class="panel-head">
+          <div class="tabs" role="tablist" id="insp-tabs">
+            <button role="tab" data-view="changes" aria-selected="true">Cambios</button>
+            <button role="tab" data-view="commit" aria-selected="false">Commit</button>
+            <button role="tab" data-view="file" aria-selected="false">Archivo</button>
+          </div>
+        </header>
+        <div class="insp-body" id="inspector"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="foot">
+    Hecho por <a href="../">Rubén García Barco</a> · Textos de dominio público: Cervantes, Calderón, Manrique y Bécquer
+  </footer>
+
+  <!-- Editor -->
+  <dialog class="modal editor" id="editor">
+    <form method="dialog" class="modal-box" id="editor-form">
+      <header class="modal-head">
+        <h3>✎ <span id="editor-name"></span></h3>
+        <span class="panel-note">Ctrl+S guarda · Esc cierra sin guardar</span>
+      </header>
+      <p class="editor-warn" id="editor-warn" hidden>Este archivo tiene <b>marcadores de conflicto</b>. Deja el texto que quieras conservar y borra las líneas <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code>, <code>=======</code> y <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code>.</p>
+      <textarea id="editor-text" spellcheck="false"></textarea>
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" id="editor-cancel">Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="editor-save">Guardar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Chuleta -->
+  <dialog class="modal cheat" id="cheat">
+    <div class="modal-box">
+      <header class="modal-head">
+        <h3>📜 Chuleta de git</h3>
+        <button class="icon-btn" id="cheat-close" aria-label="Cerrar">✕</button>
+      </header>
+      <div class="cheat-body" id="cheat-body"></div>
+    </div>
+  </dialog>
+
+  <!-- Certificado -->
+  <dialog class="modal cert" id="cert">
+    <div class="modal-box">
+      <header class="modal-head">
+        <h3>🎓 Tu certificado</h3>
+        <button class="icon-btn" id="cert-close" aria-label="Cerrar">✕</button>
+      </header>
+      <label class="cert-field">Nombre que aparecerá en el certificado
+        <input id="cert-name" maxlength="40" placeholder="Tu nombre">
+      </label>
+      <canvas id="cert-canvas" width="1600" height="1100"></canvas>
+      <p class="panel-note">Se genera en tu navegador; el código es una huella de tu nombre y la fecha.</p>
+      <footer class="modal-foot">
+        <button class="btn btn-primary" id="cert-download">⬇ Descargar PNG</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script src="js/texts.js?v=1"></script>
+  <script src="js/docs.js?v=1"></script>
+  <script src="js/git.js?v=1"></script>
+  <script src="js/missions.js?v=1"></script>
+  <script src="js/graph.js?v=1"></script>
+  <script src="js/app.js?v=1"></script>
+</body>
+</html>
