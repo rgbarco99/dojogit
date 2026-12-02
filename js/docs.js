@@ -10,6 +10,8 @@
     { name: 'Explorar el historial', cmds: ['log', 'diff', 'show', 'blame', 'reflog'] },
     { name: 'Deshacer', cmds: ['restore', 'reset', 'revert', 'rm', 'mv', 'clean'] },
     { name: 'Ramas', cmds: ['branch', 'switch', 'checkout', 'merge', 'tag', 'stash'] },
+    { name: 'Reescribir la historia', cmds: ['cherry-pick', 'rebase'] },
+    { name: 'Remotos', cmds: ['clone', 'remote', 'fetch', 'pull', 'push'] },
   ];
 
   const git = {
@@ -79,7 +81,7 @@
     },
     branch: {
       what: 'Lista, crea, renombra o borra ramas. Una rama es solo una etiqueta que apunta a un commit.',
-      usage: ['git branch', 'git branch -v', 'git branch <nueva> [<inicio>]', 'git branch -m <vieja> <nueva>', 'git branch -d <rama>', 'git branch -D <rama>  (aunque no esté fusionada)'],
+      usage: ['git branch', 'git branch -v', 'git branch <nueva> [<inicio>]', 'git branch -m <vieja> <nueva>', 'git branch -d <rama>', 'git branch -D <rama>  (aunque no esté fusionada)', 'git branch -a   (también las remotas)', 'git branch -vv  (con su rama remota)', 'git branch -u origin/<rama>'],
     },
     switch: {
       what: 'Cambia de rama. Es la versión moderna y clara de checkout para ramas.',
@@ -101,21 +103,41 @@
       what: 'Guarda tus cambios sin confirmar en un cajón y deja el directorio limpio. Luego los recuperas con pop.',
       usage: ['git stash', 'git stash push -m "mensaje"', 'git stash -u   (incluye los no seguidos)', 'git stash list', 'git stash pop', 'git stash apply', 'git stash drop', 'git stash show -p'],
     },
+    'cherry-pick': {
+      what: 'Copia los cambios de uno o varios commits y los aplica como commits nuevos en la rama actual. Mismo mensaje y autor, pero otro hash.',
+      usage: ['git cherry-pick <commit>', 'git cherry-pick <a>..<b>      (varios seguidos)', 'git cherry-pick -x <commit>   (anota de dónde viene)', 'git cherry-pick --continue', 'git cherry-pick --skip', 'git cherry-pick --abort'],
+    },
+    rebase: {
+      what: 'Recoloca tus commits encima de otra rama, copiándolos uno a uno. Deja el historial en línea recta, pero cambia los hashes: no lo uses con commits que ya has compartido.',
+      usage: ['git rebase <rama>', 'git rebase --onto <nueva-base> <vieja-base>', 'git rebase --continue', 'git rebase --skip', 'git rebase --abort', 'git pull --rebase'],
+    },
+    clone: {
+      what: 'Descarga un repositorio entero, con todos sus commits, y deja tu rama enlazada con la del remoto.',
+      usage: ['git clone <url>'],
+    },
+    remote: {
+      what: 'Gestiona los remotos: nombres cortos (como origin) para las URL de otras copias del repositorio.',
+      usage: ['git remote -v', 'git remote add origin <url>', 'git remote remove <nombre>', 'git remote rename <viejo> <nuevo>', 'git remote show origin'],
+    },
+    fetch: {
+      what: 'Descarga los commits nuevos del remoto y actualiza tus ramas remotas (origin/main...). No toca tus ramas ni tus archivos.',
+      usage: ['git fetch', 'git fetch origin', 'git fetch --prune   (olvida las ramas borradas en el remoto)'],
+    },
+    pull: {
+      what: 'git fetch + git merge: descarga lo nuevo de tu rama remota y lo integra en la tuya.',
+      usage: ['git pull', 'git pull origin main', 'git pull --rebase'],
+    },
+    push: {
+      what: 'Sube tus commits al remoto y mueve allí la rama. Se niega si el remoto tiene commits que tú no tienes.',
+      usage: ['git push', 'git push -u origin main      (la primera vez: sube y enlaza)', 'git push origin <rama>', 'git push origin --delete <rama>', 'git push --tags', 'git push --force   (⚠ machaca el remoto)'],
+    },
     help: {
       what: 'Muestra esta ayuda.',
       usage: ['git help', 'git help <comando>', 'git <comando> -h'],
     },
   };
 
-  const soon = {
-    rebase: 'Reescribe una rama encima de otra.',
-    'cherry-pick': 'Copia un commit concreto en la rama actual.',
-    remote: 'Gestiona repositorios remotos.',
-    push: 'Sube tus commits a un remoto.',
-    pull: 'Trae y fusiona los cambios de un remoto.',
-    fetch: 'Descarga los cambios de un remoto sin fusionarlos.',
-    clone: 'Copia un repositorio remoto entero.',
-  };
+  const soon = {};
 
   const shell = {
     ls: 'Lista los archivos (ls -a enseña también .git).',
@@ -128,6 +150,7 @@
     clear: 'Limpia la consola (o Ctrl+L).',
     history: 'Lista los comandos que has escrito.',
     pista: 'En una misión, da una pista.',
+    colega: 'Simula que Alex, de tu equipo, sube un commit al remoto (colega rama <nombre> lo sube en una rama nueva).',
   };
 
   return { groups, git, soon, shell };

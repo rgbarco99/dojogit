@@ -9,7 +9,7 @@
   const KEY = { mode: 'dojogit-mode', free: 'dojogit-free', prog: 'dojogit-progress', explain: 'dojogit-explain', hist: 'dojogit-history', name: 'dojogit-name' };
   const load = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
   const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin espacio o bloqueado */ } };
-  const validState = s => s && s.v === 1 && s.objects && s.refs && s.files;
+  const validState = s => !!(s && s.v === 1 && s.objects && s.refs && s.files && G.upgrade(s));
 
   const freshFree = () => G.createState({ 'quijote.txt': T.quijote, 'vida-es-sueno.txt': T.vida, 'coplas.txt': T.coplas });
   const newProgress = () => ({ done: [], current: M.missions[0].id, state: null, steps: [], history: [], hint: -1 });
@@ -53,8 +53,9 @@
     const s = S();
     let br = '';
     if (s.initialized) {
-      const b = G.branchName(s) || (G.headId(s) ? G.short(G.headId(s)) + '...' : '');
-      const st = s.merge ? (s.merge.kind === 'merge' ? '|MERGING' : '|REVERTING') : '';
+      const k = s.merge && s.merge.kind;
+      const b = (k === 'rebase' && s.merge.branch) || G.branchName(s) || (G.headId(s) ? G.short(G.headId(s)) + '...' : '');
+      const st = !k ? '' : k === 'rebase' ? `|REBASE ${s.merge.step}/${s.merge.total}` : '|' + { merge: 'MERGING', revert: 'REVERTING', 'cherry-pick': 'CHERRY-PICKING' }[k];
       br = ` <span class="p-branch">(${esc(b + st)})</span>`;
     }
     return `<span class="p-user">estudiante@dojo</span>:<span class="p-path">~/dojo</span>${br}$`;
@@ -214,6 +215,36 @@
       ui.view = 'file';
       renderInspector();
     }));
+  }
+
+  function renderRemote() {
+    const s = S(), el = $('remote');
+    const names = s.initialized ? Object.keys(s.remotes) : [];
+    el.hidden = !names.length;
+    if (!names.length) { el.innerHTML = ''; return; }
+    let h = '';
+    for (const n of names) {
+      const url = s.remotes[n], repo = s.server[url];
+      h += `<span class="r-title">☁️ ${esc(n)}</span><span class="r-url" title="${esc(url)}">${esc(url.replace(/^https?:[/][/]/, ''))}</span>`;
+      const heads = repo ? Object.keys(repo.heads).sort((a, b) => (b === repo.head) - (a === repo.head) || a.localeCompare(b)) : [];
+      if (!heads.length) h += '<span class="rb"><span class="ok">vacío: sube algo con <code>git push</code></span></span>';
+      for (const b of heads) {
+        const real = repo.heads[b], known = s.refs.remotes[`${n}/${b}`];
+        const parts = [];
+        if (known !== real) parts.push('<span class="news" title="El remoto tiene commits que tu repositorio aún no ha descargado">🔔 novedades · git fetch</span>');
+        const local = Object.keys(s.upstream).find(l => s.upstream[l] === `${n}/${b}` && s.refs.heads[l]);
+        if (local && known) {
+          const ab = G.aheadBehind(s, s.refs.heads[local], known);
+          if (ab.ahead) parts.push(`<span class="up" title="Commits de ${esc(local)} que aún no has subido">↑${ab.ahead}</span>`);
+          if (ab.behind) parts.push(`<span class="down" title="Commits de ${esc(n)}/${esc(b)} que aún no has integrado en ${esc(local)}">↓${ab.behind}</span>`);
+          if (!ab.ahead && !ab.behind && known === real) parts.push('<span class="ok">al día</span>');
+        }
+        h += `<span class="rb" title="Rama ${esc(b)} en el servidor"><b>${esc(b)}</b><code>${G.short(real)}</code>${parts.join(' ')}</span>`;
+      }
+    }
+    h += '<button class="chip" id="mate-btn" title="Simula que Alex, de tu equipo, sube un commit al remoto">👥 Push de Alex</button>';
+    el.innerHTML = h;
+    $('mate-btn').addEventListener('click', () => { exec('colega'); focusInput(); });
   }
 
   /* ══════════════ Grafo ══════════════ */
@@ -409,19 +440,32 @@
   function suggestions(s) {
     if (!s.initialized) return ['git init', 'ls', 'cat quijote.txt', 'help'];
     const st = G.status(s);
-    if (s.merge) return st.conflicts.length ? [`edit ${st.conflicts[0]}`, `git add ${st.conflicts[0]}`, 'git merge --abort', 'git status'] : ['git commit', 'git status'];
+    if (s.merge) {
+      const k = s.merge.kind, seq = k === 'rebase' || k === 'cherry-pick';
+      return st.conflicts.length ? [`edit ${st.conflicts[0]}`, `git add ${st.conflicts[0]}`, `git ${k} --abort`, 'git status']
+        : [seq ? `git ${k} --continue` : 'git commit', 'git status'];
+    }
     if (!G.headId(s)) return st.staged.length ? ['git commit -m "Primer commit"', 'git status', 'git diff --staged'] : ['git add .', 'git add quijote.txt', 'git status'];
     const o = [];
     if (st.staged.length) o.push('git diff --staged', 'git commit -m "Describe el cambio"');
     if (st.unstaged.length) o.push('git diff', `git add ${st.unstaged[0].p}`, `git restore ${st.unstaged[0].p}`);
     if (st.untracked.length) o.push(`git add ${st.untracked[0]}`);
+    const b = G.branchName(s), up = b && s.upstream[b], t = up && s.refs.remotes[up];
+    if (t) {
+      const ab = G.aheadBehind(s, G.headId(s), t);
+      if (ab.behind) o.push('git pull');
+      if (ab.ahead && !ab.behind) o.push('git push');
+    }
     if (!o.length) {
       o.push('edit quijote.txt', 'echo "Nueva línea" >> coplas.txt', 'git log --oneline --graph --all');
       o.push(Object.keys(s.refs.heads).length > 1 ? 'git branch -v' : 'git switch -c experimento');
+      if (!Object.keys(s.remotes).length) o.push('git remote add origin https://git.dojo/estudiante/dojo.git');
+      else if (!up && b) o.push(`git push -u origin ${b}`);
+      else o.push('colega', 'git fetch');
       if (s.reflog.length > 1) o.push('git reflog');
     }
     o.push('git status');
-    return [...new Set(o)].slice(0, 6);
+    return [...new Set(o)].slice(0, 7);
   }
   function renderFree() {
     $('free-intro').hidden = mode !== 'free';
@@ -436,6 +480,7 @@
     renderMission();
     renderFree();
     renderAreas();
+    renderRemote();
     renderGraph();
     renderInspector();
     updatePrompt();
@@ -557,8 +602,9 @@
     x.fillStyle = name ? '#ffffff' : 'rgba(255,255,255,0.25)'; x.fillText(name || 'Tu nombre', cx, 540);
     x.fillStyle = grad; x.fillRect(cx - 300, 575, 600, 4);
     x.fillStyle = '#d6d6ea'; x.font = '400 30px Inter, sans-serif';
-    ['ha completado las 7 misiones de Dojo.git y sabe hacer commits,', 'leer diferencias, deshacer cambios, trabajar con ramas, fusionarlas,', 'resolver conflictos y rescatar commits perdidos con el reflog.']
-      .forEach((l, i) => x.fillText(l, cx, 660 + i * 46));
+    [`ha completado las ${M.missions.length} misiones de Dojo.git y sabe hacer commits, leer`, 'diferencias, deshacer cambios, trabajar con ramas, fusionarlas, resolver',
+      'conflictos, rescatar commits con el reflog, reescribir la historia con', 'rebase y cherry-pick y colaborar con su equipo a través de un remoto.']
+      .forEach((l, i) => x.fillText(l, cx, 650 + i * 44));
 
     const date = certDate();
     const code = G.sha1(`${name}|${date}|${M.missions.map(m => m.id).join(',')}`);
@@ -631,7 +677,7 @@
     const c = ev.target.closest('code');
     if (!c) return;
     const text = c.textContent.trim();
-    if (!/^(git|edit|echo|ls|cat|touch|rm|mv|nano|vim)\b/.test(text)) return;
+    if (!/^(git|edit|echo|ls|cat|touch|rm|mv|nano|vim|colega)\b/.test(text)) return;
     const hole = text.indexOf('<');
     input.value = hole >= 0 ? text.slice(0, hole) : text;
     focusInput();

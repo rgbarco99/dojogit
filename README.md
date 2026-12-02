@@ -2,11 +2,12 @@
 
 Un dojo para aprender git escribiendo comandos de verdad. Tecleas en una consola como si fuera una terminal y ves en directo qué le pasa a cada archivo y a cada commit.
 
-- **Misiones:** siete retos guiados, del primer commit a rescatar un commit perdido con el reflog. Cada paso se comprueba solo, hay pistas y, al terminar todas, un certificado descargable.
+- **Misiones:** once retos guiados, del primer commit a trabajar en equipo con un remoto. Cada paso se comprueba solo, hay pistas y, al terminar todas, un certificado descargable.
 - **Modo libre:** una carpeta con tres textos clásicos y toda la libertad para crear ramas, fusionarlas o romperlo todo.
 - **Las tres áreas:** directorio de trabajo, staging y repositorio, con cada archivo marcado como nuevo, modificado, borrado, sin seguimiento o en conflicto.
 - **Historial:** grafo con ramas, fusiones, tags, HEAD y los commits huérfanos que solo recuerda el reflog. Mayús+clic compara dos commits.
 - **Diferencias** línea a línea, con lo que cambia dentro de cada línea resaltado.
+- **Remoto simulado:** un «servidor» dentro del navegador con `clone`, `fetch`, `pull` y `push`, y una compañera de equipo, Alex, que sube commits cuando escribes `colega` (o pulsas «Push de Alex»). Así se ve por qué un push se rechaza y cómo lo arregla un pull.
 - **Explicaciones:** tras cada comando, una línea cuenta qué ha pasado por dentro. Se pueden desactivar.
 
 | Misión | Qué enseña |
@@ -18,20 +19,28 @@ Un dojo para aprender git escribiendo comandos de verdad. Tecleas en una consola
 | 🔀 Fusionar ramas | `merge`: fast-forward y fusión de tres bandas |
 | ⚔️ Resolver un conflicto | Marcadores de conflicto, `add` y commit de fusión |
 | 🕵️ El commit perdido | `reflog`, `reset --hard` y `reset --soft` |
+| 🍒 Coger solo una cereza | `cherry-pick`: copiar un commit suelto de otra rama |
+| 📏 Historia en línea recta | `rebase` y por qué cambia los hashes |
+| ☁️ Sube tu trabajo | `remote add`, `push -u` y las ramas remotas (`origin/main`) |
+| 🤝 Trabajo en equipo | `clone`, push rechazado, `pull` (fetch + merge) y `push` |
 
 ## Comandos
 
-`init`, `config`, `status`, `add`, `commit` (`-m`, `-a`, `--amend`, `--allow-empty`), `log` (`--oneline`, `--graph`, `--all`, `-n`, rangos `a..b`), `diff` (`--staged`, entre commits, por archivo), `show` (también `rev:archivo`), `blame`, `reflog`, `restore`, `reset` (`--soft`, `--mixed`, `--hard`), `revert`, `rm`, `mv`, `clean`, `branch`, `switch`, `checkout` (incluida HEAD desacoplada), `merge` (con conflictos y `--abort`), `tag`, `stash` (`push`, `pop`, `apply`, `list`, `show`, `drop`) y `help`.
+`init`, `config`, `status`, `add`, `commit` (`-m`, `-a`, `--amend`, `--allow-empty`), `log` (`--oneline`, `--graph`, `--all`, `-n`, rangos `a..b`), `diff` (`--staged`, entre commits, por archivo), `show` (también `rev:archivo`), `blame`, `reflog`, `restore`, `reset` (`--soft`, `--mixed`, `--hard`), `revert`, `rm`, `mv`, `clean`, `branch`, `switch`, `checkout` (incluida HEAD desacoplada), `merge` (con conflictos y `--abort`), `tag`, `stash` (`push`, `pop`, `apply`, `list`, `show`, `drop`), `cherry-pick` y `rebase` (con `--continue`, `--skip` y `--abort`), `clone`, `remote`, `fetch`, `pull` (también `--rebase`), `push` (`-u`, `--force`, `--delete`, `--tags`) y `help`.
 
-Las revisiones admiten hashes cortos, ramas, tags, `HEAD~2`, `HEAD^2` y `HEAD@{1}`.
+`git status` y `git branch -vv` dicen cuántos commits llevas de ventaja o de retraso respecto a la rama remota, y `git switch rama` crea la rama local si solo existe en el remoto, como en git de verdad.
 
-En la consola también hay `ls`, `cat`, `echo "…" > archivo`, `echo "…" >> archivo`, `touch`, `rm`, `mv`, `edit` (abre un editor), `clear`, `history` y `pista`. Los comandos se encadenan con `&&`, y Tab autocompleta.
+Las revisiones admiten hashes cortos, ramas, ramas remotas (`origin/main`), tags, `HEAD~2`, `HEAD^2` y `HEAD@{1}`.
 
-Próximamente: `rebase`, `cherry-pick` y un remoto simulado (`push`, `pull`, `fetch`, `clone`).
+En la consola también hay `ls`, `cat`, `echo "…" > archivo`, `echo "…" >> archivo`, `touch`, `rm`, `mv`, `edit` (abre un editor), `clear`, `history`, `pista` y `colega`. Los comandos se encadenan con `&&`, y Tab autocompleta.
+
+No están (todavía): `rebase -i`, `merge --squash`, `add -p` ni los submódulos.
 
 ## Cómo funciona
 
-El motor imita el modelo de datos de git: blobs y commits identificados por SHA-1, ramas y tags como simples punteros, HEAD, índice y reflog. El hash de cada blob es el mismo que daría `git hash-object`. Las fusiones son de tres bandas, a partir del ancestro común, y los diffs se calculan con LCS.
+El motor imita el modelo de datos de git: blobs y commits identificados por SHA-1, ramas y tags como simples punteros, HEAD, índice y reflog. El hash de cada blob es el mismo que daría `git hash-object`. Las fusiones son de tres bandas, a partir del ancestro común, y los diffs se calculan con LCS. `cherry-pick` y `rebase` reutilizan esa fusión: aplican lo que cambió un commit respecto a su padre encima de otro commit, conservando el autor original.
+
+El remoto es otro almacén de objetos dentro del mismo estado (`server[url]`). Tu repositorio solo sabe de él a través de las ramas remotas, que se actualizan con `clone`, `fetch`, `pull` y `push`; por eso, cuando Alex sube algo, no lo ves hasta hacer `fetch`.
 
 Los mensajes imitan a los de git en español. Todo el estado es JSON y se guarda solo en `localStorage`: nada sale del navegador.
 

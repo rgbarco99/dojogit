@@ -18,6 +18,9 @@
   const repo = (files, steps) => G.script(G.createState(files), ['git init', ...steps]);
 
   const RESOLVED = T.quijote.replace('lantejas los viernes', 'lentejas los viernes');
+  const URL_MIO = 'https://git.dojo/estudiante/quijote.git';
+  const URL_EQUIPO = 'https://git.dojo/equipo/clasicos.git';
+  const serverHead = (s, url) => (s.server[url] ? s.server[url].heads.main || null : null);
 
   const missions = [
     {
@@ -210,6 +213,125 @@
       ],
       solution: ['git reflog', 'git reset --hard HEAD@{1}', 'git reset --soft HEAD~1', 'git commit -m "Coplas de Jorge Manrique"'],
       outro: 'Moraleja: reset mueve la rama, nada más. --soft deja los cambios en staging, --mixed en tus archivos y --hard los descarta. Y si te equivocas, el reflog guarda el camino de vuelta (durante unos 90 días en un git real).',
+    },
+    {
+      id: 'cherry-pick',
+      icon: '🍒',
+      title: 'Coger solo una cereza',
+      concept: 'git cherry-pick',
+      intro: [
+        'En la rama <code>borrador</code> hay tres commits de pruebas. Uno corrige la errata «lantejas», y esa corrección la necesitas ya en <code>main</code>; los otros dos aún no están listos.',
+        'Fusionar la rama entera te traería todo. <code>git cherry-pick</code> copia en tu rama solo los cambios del commit que elijas.',
+      ],
+      setup: () => repo({ 'quijote.txt': T.quijote, 'vida-es-sueno.txt': T.vida }, [
+        'git add .', 'git commit -m "Textos iniciales"',
+        'git switch -c borrador', s => { s.files['vida-es-sueno.txt'] += '\n[Nota: ¿añadir el monólogo entero?]\n'; }, 'git commit -am "Prueba: nota al margen"',
+        s => { s.files['quijote.txt'] = RESOLVED; }, 'git commit -am "Corrige lantejas → lentejas"',
+        s => { s.files['coplas.txt'] = T.coplas; }, 'git add coplas.txt', 'git commit -m "Prueba: borrador de las Coplas"',
+        'git switch main',
+      ]),
+      steps: [
+        { text: 'Mira los commits de la otra rama: <code>git log --oneline borrador</code>', check: (s, c) => ran(c, /^git log.*(borrador|--all)/) },
+        { text: 'Copia en main solo la corrección: <code>git cherry-pick &lt;hash&gt;</code>', check: s => G.branchName(s) === 'main' && headMsg(s) === 'Corrige lantejas → lentejas' && G.headId(s) !== findCommit(s, 'Corrige lantejas → lentejas') && !('coplas.txt' in headTree(s)) },
+        { text: 'Compara: <code>git log --oneline --all</code>. El mismo cambio aparece dos veces, con dos hashes', check: (s, c) => ran(c, /^git log.*--all/) },
+      ],
+      hints: [
+        'El commit que buscas se llama «Corrige lantejas → lentejas». Copia su hash: bastan los 7 primeros caracteres.',
+        'También puedes nombrarlo por su posición: borrador~1 es el penúltimo commit de borrador.',
+        'Si copias el que no era, git reset --hard HEAD~1 deshace la copia.',
+      ],
+      solution: ['git log --oneline borrador', 'git cherry-pick borrador~1', 'git log --oneline --all'],
+      outro: 'La copia tiene el mismo mensaje, el mismo autor y los mismos cambios, pero otro hash, porque su padre es distinto: para git es otro commit. El original sigue en borrador. Cuando algún día fusiones esa rama, git verá que el cambio ya estaba y no dará guerra.',
+    },
+    {
+      id: 'rebase',
+      icon: '📏',
+      title: 'Historia en línea recta',
+      concept: 'git rebase',
+      intro: [
+        'Empezaste la rama <code>rima</code> para añadir un poema de Bécquer. Mientras tanto, <code>main</code> ha avanzado con dos commits.',
+        'Con <code>git merge</code> tendrías un commit de fusión. Con <code>git rebase main</code>, git <b>copia</b> tus commits, uno a uno, encima del último de main, como si hubieras empezado la rama hoy. El resultado es una historia en línea recta.',
+      ],
+      setup: () => repo({ 'quijote.txt': T.quijote }, [
+        'git add .', 'git commit -m "Capítulo I"',
+        'git switch -c rima', s => { s.files['becquer.txt'] = T.becquer; }, 'git add becquer.txt', 'git commit -m "Añade la Rima XXI"',
+        s => { s.files['becquer.txt'] += '\n— Gustavo Adolfo Bécquer\n'; }, 'git commit -am "Firma de Bécquer"',
+        'git switch main', s => { s.files['coplas.txt'] = T.coplas; }, 'git add coplas.txt', 'git commit -m "Añade las Coplas"',
+        s => { s.files['quijote.txt'] = RESOLVED; }, 'git commit -am "Corrige lantejas"',
+      ]),
+      steps: [
+        { text: 'Cámbiate a la rama: <code>git switch rima</code>', check: s => G.branchName(s) === 'rima' },
+        { text: 'Recoloca sus commits encima de main: <code>git rebase main</code>', check: s => !s.merge && reach(s, s.refs.heads.rima).has(s.refs.heads.main) && s.objects[s.refs.heads.rima].parents.length === 1 && 'becquer.txt' in G.treeOf(s, s.refs.heads.rima) },
+        { text: 'Vuelve a main y tráete la rama: <code>git switch main</code> y <code>git merge rima</code>', check: s => G.branchName(s) === 'main' && s.refs.heads.main === s.refs.heads.rima },
+      ],
+      hints: [
+        'Mira el grafo antes y después del rebase: los commits de rima «saltan» encima de main y cambian de hash.',
+        'Los commits originales no se borran: se quedan sin rama y aparecen atenuados. El reflog los recuerda.',
+        'Después del rebase, main es ancestro de rima, así que el merge será un fast-forward: sin commit de fusión.',
+      ],
+      solution: ['git switch rima', 'git rebase main', 'git switch main', 'git merge rima'],
+      outro: 'Historia lineal, sin commits de fusión. La regla de oro: haz rebase solo de commits que aún no has compartido. Si ya los subiste a un remoto, tus compañeros tendrían los originales y tú unas copias con otros hashes, y eso acaba en líos.',
+    },
+    {
+      id: 'remoto',
+      icon: '☁️',
+      title: 'Sube tu trabajo',
+      concept: 'git remote y git push',
+      intro: [
+        'Hasta ahora todo vivía en tu ordenador. Un <b>remoto</b> es otra copia del repositorio en un servidor (GitHub, GitLab...): desde ahí tu equipo descarga lo tuyo y tú lo suyo.',
+        `En <code>${URL_MIO}</code> te espera un repositorio vacío. Vamos a conectarlo y a subir <code>main</code>.`,
+      ],
+      setup: () => {
+        const s = repo({ 'quijote.txt': T.quijote, 'vida-es-sueno.txt': T.vida }, ['git add .', 'git commit -m "Textos iniciales"',
+          s => { s.files['quijote.txt'] = RESOLVED; }, 'git commit -am "Corrige lantejas"']);
+        s.server[URL_MIO] = { objects: {}, heads: {}, tags: {}, head: null };
+        return s;
+      },
+      steps: [
+        { text: `Añade el remoto con el nombre origin: <code>git remote add origin ${URL_MIO}</code>`, check: s => s.remotes.origin === URL_MIO },
+        { text: 'Sube main y enlázala con el remoto: <code>git push -u origin main</code>', check: s => !!serverHead(s, URL_MIO) && s.upstream.main === 'origin/main' },
+        { text: 'Haz un cambio, confírmalo y súbelo con un simple <code>git push</code>', check: s => serverHead(s, URL_MIO) === s.refs.heads.main && reach(s, s.refs.heads.main).size >= 3 },
+        { text: 'Comprueba con <code>git status</code> que tu rama está al día con origin/main', check: (s, c) => ran(c, /^git status/) && serverHead(s, URL_MIO) === s.refs.heads.main },
+      ],
+      hints: [
+        'origin es solo el nombre corto que, por convenio, se da al remoto principal.',
+        'La -u de push enlaza tu main con origin/main: a partir de ahí, git push y git pull saben adónde ir sin decírselo.',
+        'Para el tercer paso: echo "Una línea más" >> quijote.txt, luego git commit -am "Una línea más" y git push.',
+      ],
+      solution: [`git remote add origin ${URL_MIO}`, 'git push -u origin main', 'echo "Una línea más" >> quijote.txt', 'git commit -am "Una línea más"', 'git push', 'git status'],
+      outro: 'En el grafo, la etiqueta origin/main marca dónde estaba main en el remoto la última vez que hablaste con él. Es la idea que tu repositorio tiene del remoto, y solo se actualiza con push, fetch o pull.',
+    },
+    {
+      id: 'equipo',
+      icon: '🤝',
+      title: 'Trabajo en equipo',
+      concept: 'clone, fetch, pull y push rechazado',
+      intro: [
+        `Te unes a un proyecto: el repositorio del equipo está en <code>${URL_EQUIPO}</code>. Primero lo clonas; luego, mientras tú trabajas, tu colega Alex sube un cambio.`,
+        'Cuando intentes subir lo tuyo, git se negará: el remoto tiene trabajo que tú no tienes. Hay que traerlo e integrarlo primero, y para eso está <code>git pull</code> (<code>fetch</code> + <code>merge</code>).',
+      ],
+      setup: () => {
+        const team = repo({ 'quijote.txt': T.quijote, 'vida-es-sueno.txt': T.vida }, ['git add .', 'git commit -m "Textos iniciales"',
+          `git remote add origin ${URL_EQUIPO}`, 'git push -u origin main', 'colega']);
+        const s = base({});
+        Object.assign(s, { server: team.server, seq: team.seq, clock: team.clock });
+        return s;
+      },
+      steps: [
+        { text: `Clona el repositorio: <code>git clone ${URL_EQUIPO}</code>`, check: s => s.remotes.origin === URL_EQUIPO && !!G.headId(s) },
+        { text: 'Haz tu aportación: cambia algún texto y haz un commit', check: s => !!s.refs.remotes['origin/main'] && G.aheadBehind(s, s.refs.heads.main, s.refs.remotes['origin/main']).ahead > 0 },
+        { text: 'Mientras tanto, Alex sube otro cambio: escribe <code>colega</code>', check: s => (s.server[URL_EQUIPO].mates || 0) > 1 },
+        { text: 'Intenta subir lo tuyo con <code>git push</code>: verás que lo rechaza', check: (s, c) => ran(c, /^git push/) || reach(s, s.refs.heads.main).has(serverHead(s, URL_EQUIPO)) },
+        { text: 'Trae e integra lo de Alex: <code>git pull</code>', check: s => reach(s, s.refs.heads.main).has(serverHead(s, URL_EQUIPO)) || serverHead(s, URL_EQUIPO) === s.refs.heads.main },
+        { text: 'Ahora sí: <code>git push</code>', check: s => serverHead(s, URL_EQUIPO) === s.refs.heads.main && !s.merge },
+      ],
+      hints: [
+        'Después del clone, tu main ya está enlazada con origin/main: no hace falta -u.',
+        'Alex solo toca notas.txt; si tú cambias otro archivo, el pull no tendrá conflictos.',
+        'git pull = git fetch + git merge. Si quieres verlo por partes: git fetch, mira el grafo y luego git merge origin/main.',
+      ],
+      solution: [`git clone ${URL_EQUIPO}`, 'echo "Hecho por todo el equipo." >> quijote.txt', 'git commit -am "Añade una línea"', 'colega', '!git push', 'git pull', 'git push'],
+      outro: 'Así es el día a día en equipo: pull antes de empezar, commits pequeños y push al terminar. Si push se queja, no lo fuerces: haz pull, revisa lo que llega y vuelve a subir. --force machacaría el trabajo de tus compañeros.',
     },
   ];
 

@@ -273,7 +273,7 @@ test('Ayuda, errores de escritura y comandos de shell', () => {
   const s = repo();
   assert.match(sh(s, 'git comit -m x').text, /El comando más similar es\n\tcommit/);
   assert.match(sh(s, 'commit -m x').text, /orden no encontrada/);
-  assert.match(sh(s, 'git rebase main').text, /todavía no está disponible/);
+  assert.match(sh(s, 'git rebase -i main').text, /no está disponible en el simulador/);
   assert.match(sh(s, 'git commit -h').text, /git commit -m/);
   assert.match(sh(s, 'ls').text, /quijote\.txt/);
   assert.equal(sh(s, 'cat vida.txt').text + '\n', T.vida);
@@ -295,6 +295,187 @@ test('Autocompletado', () => {
   const s = repo();
   assert.deepEqual(G.complete(s, 'git com').matches, ['commit']);
   assert.deepEqual(G.complete(s, 'git add qu').matches, ['quijote.txt']);
+});
+
+/* ── v2: cherry-pick, rebase y remotos ── */
+const branchy = () => G.script(repo(), [
+  'git switch -c rama', 'echo "uno" > a.txt', 'git add a.txt', 'git commit -m "A"',
+  'echo "dos" > b.txt', 'git add b.txt', 'git commit -m "B"',
+  'git switch main', 'echo "tres" > c.txt', 'git add c.txt', 'git commit -m "C"',
+]);
+const msgOf = (s, rev) => s.objects[G.resolve(s, rev)].message;
+
+test('cherry-pick copia un commit con otro hash y el mismo autor', () => {
+  const s = branchy();
+  sh(s, 'git config user.name Otra');
+  const orig = G.resolve(s, 'rama~1');
+  const r = sh(s, 'git cherry-pick rama~1');
+  assert.ok(r.ok, r.text);
+  const id = G.headId(s);
+  assert.notEqual(id, orig);
+  assert.equal(s.objects[id].message, 'A');
+  assert.equal(s.objects[id].author, 'Estudiante');
+  assert.ok('a.txt' in s.files && !('b.txt' in s.files));
+  assert.equal(s.objects[id].parents[0], G.resolve(s, 'HEAD~1'));
+});
+
+test('cherry-pick con conflicto: --continue y --abort', () => {
+  const s = G.script(repo(), [
+    'git switch -c otra', s => { s.files['quijote.txt'] = 'versión otra\n'; }, 'git commit -am "Otra"',
+    'git switch main', s => { s.files['quijote.txt'] = 'versión main\n'; }, 'git commit -am "Main"',
+  ]);
+  const head = G.headId(s);
+  let r = sh(s, 'git cherry-pick otra');
+  assert.match(r.text, /CONFLICTO/);
+  assert.equal(s.merge.kind, 'cherry-pick');
+  assert.match(sh(s, 'git status').text, /haciendo cherry-pick/);
+  assert.match(sh(s, 'git cherry-pick --continue').text, /necesita fusión/);
+  sh(s, 'git cherry-pick --abort');
+  assert.equal(G.headId(s), head);
+  assert.equal(s.merge, null);
+  sh(s, 'git cherry-pick otra');
+  s.files['quijote.txt'] = 'resuelto\n';
+  sh(s, 'git add quijote.txt');
+  r = sh(s, 'git cherry-pick --continue');
+  assert.ok(r.ok, r.text);
+  assert.equal(msgOf(s, 'HEAD'), 'Otra');
+  assert.equal(s.merge, null);
+});
+
+test('rebase recoloca los commits encima de otra rama', () => {
+  const s = branchy();
+  sh(s, 'git switch rama');
+  const old = G.headId(s);
+  const r = sh(s, 'git rebase main');
+  assert.ok(r.ok, r.text);
+  assert.match(r.text, /Rebase aplicado satisfactoriamente y actualizado refs\/heads\/rama/);
+  assert.equal(G.branchName(s), 'rama');
+  assert.notEqual(G.headId(s), old);
+  assert.equal(msgOf(s, 'HEAD'), 'B');
+  assert.equal(msgOf(s, 'HEAD~1'), 'A');
+  assert.equal(G.resolve(s, 'HEAD~2'), s.refs.heads.main);
+  assert.ok(['a.txt', 'b.txt', 'c.txt'].every(f => f in s.files));
+  assert.match(sh(s, 'git rebase main').text, /está actualizada/);
+  sh(s, 'git switch main');
+  assert.match(sh(s, 'git merge rama').text, /Fast-forward/);
+  assert.match(s.reflog.map(e => e.msg).join('\n'), /rebase \(finish\)/);
+});
+
+test('rebase con conflicto: --continue termina y --abort deshace', () => {
+  const mk = () => G.script(repo(), [
+    'git switch -c rama', s => { s.files['quijote.txt'] = 'de la rama\n'; }, 'git commit -am "R1"',
+    'echo "x" > x.txt', 'git add x.txt', 'git commit -m "R2"',
+    'git switch main', s => { s.files['quijote.txt'] = 'de main\n'; }, 'git commit -am "M"', 'git switch rama',
+  ]);
+  let s = mk();
+  const orig = G.headId(s);
+  let r = sh(s, 'git rebase main');
+  assert.match(r.text, /CONFLICTO/);
+  assert.equal(s.HEAD.type, 'detached');
+  assert.match(sh(s, 'git commit -m x').explain.join(' '), /rebase --continue/);
+  sh(s, 'git rebase --abort');
+  assert.equal(G.branchName(s), 'rama');
+  assert.equal(G.headId(s), orig);
+  assert.equal(s.files['quijote.txt'], 'de la rama\n');
+  s = mk();
+  sh(s, 'git rebase main');
+  s.files['quijote.txt'] = 'las dos\n';
+  sh(s, 'git add quijote.txt');
+  r = sh(s, 'git rebase --continue');
+  assert.ok(r.ok, r.text);
+  assert.equal(G.branchName(s), 'rama');
+  assert.deepEqual([msgOf(s, 'HEAD'), msgOf(s, 'HEAD~1'), msgOf(s, 'HEAD~2')], ['R2', 'R1', 'M']);
+});
+
+const URL = 'https://git.dojo/estudiante/dojo.git';
+test('remote add + push -u + status con upstream', () => {
+  const s = repo();
+  assert.match(sh(s, 'git push').text, /No hay destino configurado/);
+  sh(s, `git remote add origin ${URL}`);
+  assert.match(sh(s, 'git remote -v').text, /origin\thttps:\/\/git\.dojo\/estudiante\/dojo\.git \(fetch\)/);
+  assert.match(sh(s, 'git push').text, /no tiene una rama upstream/);
+  const r = sh(s, 'git push -u origin main');
+  assert.ok(r.ok, r.text);
+  assert.match(r.text, /\* \[nueva rama\]\s+main\s+-> main/);
+  assert.match(r.text, /rama 'main' configurada para rastrear 'origin\/main'/);
+  assert.equal(s.server[URL].heads.main, G.headId(s));
+  assert.equal(s.refs.remotes['origin/main'], G.headId(s));
+  assert.match(sh(s, 'git status').text, /actualizada con 'origin\/main'/);
+  sh(s, 'echo "más" >> quijote.txt && git commit -am "Más"');
+  assert.match(sh(s, 'git status').text, /adelantada a 'origin\/main' por 1 commit\./);
+  assert.match(sh(s, 'git log --oneline -n 2').text, /\(origin\/main\) Inicio/);
+  assert.match(sh(s, 'git push').text, /\.\.[0-9a-f]{7}\s+main\s+-> main/);
+  assert.match(sh(s, 'git push').text, /Todo actualizado/);
+});
+
+test('El compañero sube, fetch no toca tu rama, push se rechaza y pull lo arregla', () => {
+  const s = G.script(repo(), [`git remote add origin ${URL}`, 'git push -u origin main']);
+  const mine = G.headId(s);
+  sh(s, 'colega');
+  const theirs = s.server[URL].heads.main;
+  assert.ok(!s.objects[theirs], 'el commit del compañero aún no está en local');
+  let r = sh(s, 'git fetch');
+  assert.match(r.text, /Desde https/);
+  assert.equal(G.headId(s), mine);
+  assert.equal(s.refs.remotes['origin/main'], theirs);
+  assert.match(sh(s, 'git status').text, /detrás de 'origin\/main' por 1 commit/);
+  sh(s, 'git reset --hard HEAD');
+  // otro commit del compañero y uno nuestro: divergen
+  sh(s, 'colega');
+  sh(s, 'echo "mío" > mio.txt && git add mio.txt && git commit -m "Mío"');
+  r = sh(s, 'git push');
+  assert.equal(r.ok, false);
+  assert.match(r.text, /\[rechazado\].*fetch first/);
+  r = sh(s, 'git pull');
+  assert.ok(r.ok, r.text);
+  assert.equal(s.objects[G.headId(s)].parents.length, 2);
+  assert.match(msgOf(s, 'HEAD'), /Merge branch 'main' of https/);
+  assert.ok('notas.txt' in s.files && 'mio.txt' in s.files);
+  r = sh(s, 'git push');
+  assert.ok(r.ok, r.text);
+  assert.equal(s.server[URL].heads.main, G.headId(s));
+  assert.match(sh(s, 'git status').text, /actualizada con/);
+});
+
+test('pull --rebase deja la historia lineal', () => {
+  const s = G.script(repo(), [`git remote add origin ${URL}`, 'git push -u origin main', 'colega',
+    'echo "mío" > mio.txt', 'git add mio.txt', 'git commit -m "Mío"']);
+  const r = sh(s, 'git pull --rebase');
+  assert.ok(r.ok, r.text);
+  assert.equal(s.objects[G.headId(s)].parents.length, 1);
+  assert.equal(msgOf(s, 'HEAD'), 'Mío');
+  assert.equal(G.resolve(s, 'HEAD~1'), s.refs.remotes['origin/main']);
+});
+
+test('clone, ramas remotas, switch automático y push --delete', () => {
+  const srv = G.script(repo(), [`git remote add origin ${URL}`, 'git push -u origin main', 'colega rama idea']);
+  const s = G.createState({ 'suelto.txt': 'x\n' });
+  s.server = srv.server; s.seq = srv.seq; s.clock = srv.clock;
+  assert.match(sh(s, 'git clone https://git.dojo/no-existe.git').text, /no encontrado/);
+  const r = sh(s, `git clone ${URL}`);
+  assert.ok(r.ok, r.text);
+  assert.match(r.text, /Clonando en 'dojo'/);
+  assert.equal(G.branchName(s), 'main');
+  assert.equal(s.upstream.main, 'origin/main');
+  assert.ok(!('suelto.txt' in s.files) && 'quijote.txt' in s.files);
+  assert.match(sh(s, 'git branch -a').text, /remotes\/origin\/idea/);
+  assert.match(sh(s, 'git branch -vv').text, /\[origin\/main\]/);
+  const sw = sh(s, 'git switch idea');
+  assert.match(sw.text, /configurada para rastrear 'origin\/idea'/);
+  assert.equal(s.upstream.idea, 'origin/idea');
+  assert.ok('notas.txt' in s.files);
+  sh(s, 'git switch main');
+  assert.match(sh(s, 'git push origin --delete idea').text, /\[eliminado\]/);
+  assert.ok(!s.server[URL].heads.idea && !s.refs.remotes['origin/idea']);
+  assert.match(sh(s, `git clone ${URL}`).text, /ya existe/);
+});
+
+test('Un estado de la v1 se actualiza sin perder nada', () => {
+  const s = repo();
+  delete s.refs.remotes; delete s.remotes; delete s.upstream; delete s.server;
+  G.upgrade(s);
+  assert.ok(sh(s, 'git status').ok);
+  assert.ok(sh(s, `git remote add origin ${URL}`).ok);
 });
 
 let ok = 0;

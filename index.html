@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=4">
+  <link rel="stylesheet" href="css/app.css?v=5">
 </head>
 <body>
 
@@ -59,6 +59,8 @@
             <li>Crea una rama, cambia la misma línea en las dos y fusiónalas para provocar un conflicto.</li>
             <li>Haz <code>git reset --hard HEAD~1</code> y recupera el commit con <code>git reflog</code>.</li>
             <li>Guarda cambios a medias con <code>git stash</code> y recupéralos con <code>git stash pop</code>.</li>
+            <li>Copia un commit suelto de otra rama con <code>git cherry-pick</code> o recoloca tu rama con <code>git rebase main</code>.</li>
+            <li>Sube tu repositorio a un remoto simulado: <code>git remote add origin https://git.dojo/estudiante/dojo.git</code> y <code>git push -u origin main</code>. Luego escribe <code>colega</code> para que Alex suba algo.</li>
           </ul>
           <p class="panel-note">Pulsa cualquier comando para copiarlo en la consola.</p>
         </div>
@@ -89,6 +91,7 @@
           <span class="panel-note legend"><b class="badge b-untr">??</b> sin seguir <b class="badge b-new">A</b> nuevo <b class="badge b-mod">M</b> modificado <b class="badge b-del">D</b> borrado <b class="badge b-conf">!</b> conflicto</span>
         </header>
         <div class="areas-grid" id="areas"></div>
+        <div class="remote-strip" id="remote" hidden></div>
       </section>
 
       <!-- Grafo -->
@@ -166,11 +169,11 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="js/texts.js?v=4"></script>
-  <script src="js/docs.js?v=4"></script>
-  <script src="js/git.js?v=4"></script>
-  <script src="js/missions.js?v=4"></script>
-  <script src="js/graph.js?v=4"></script>
-  <script src="js/app.js?v=4"></script>
+  <script src="js/texts.js?v=5"></script>
+  <script src="js/docs.js?v=5"></script>
+  <script src="js/git.js?v=5"></script>
+  <script src="js/missions.js?v=5"></script>
+  <script src="js/graph.js?v=5"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>

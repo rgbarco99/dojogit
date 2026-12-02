@@ -13,10 +13,12 @@ for (const m of M.missions) {
     const history = [];
     for (const step of m.solution) {
       if (typeof step === 'function') { step(s); continue; }
-      const r = G.run(s, step);
-      assert.ok(r.ok, `«${step}» falló: ${r.out.map(l => l.t ?? l.p.map(x => x[0]).join('')).join(' / ')}`);
-      history.push(step);
-      done = M.evaluate(m, s, { lastCmds: M.splitCmds(step), history }, done);
+      // Un «!» delante marca un paso que debe fallar (por ejemplo, un push rechazado).
+      const expectFail = step.startsWith('!'), cmd = step.replace(/^!/, '');
+      const r = G.run(s, cmd);
+      assert.equal(r.ok, !expectFail, `«${cmd}» ${expectFail ? 'debía fallar' : 'falló'}: ${r.out.map(l => l.t ?? l.p.map(x => x[0]).join('')).join(' / ')}`);
+      history.push(cmd);
+      done = M.evaluate(m, s, { lastCmds: M.splitCmds(cmd), history }, done);
     }
     assert.equal(done.filter(Boolean).length, m.steps.length, `pasos completados: ${done.map(Boolean)}`);
     ok++;

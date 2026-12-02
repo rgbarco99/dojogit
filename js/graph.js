@@ -10,10 +10,10 @@
 
   /** Commits a dibujar: los alcanzables desde ramas, tags y HEAD, más los «huérfanos» que recuerda el reflog. */
   function collect(s) {
-    const starts = [...Object.values(s.refs.heads), ...Object.values(s.refs.tags).map(t => t.target)];
+    const starts = [...Object.values(s.refs.heads), ...Object.values(s.refs.remotes || {}), ...Object.values(s.refs.tags).map(t => t.target)];
     const h = G.headId(s);
     if (h) starts.push(h);
-    if (s.merge) starts.push(s.merge.theirs);
+    if (s.merge && s.objects[s.merge.theirs]) starts.push(s.merge.theirs);
     const live = new Set();
     for (const st of starts) for (const c of G.ancestors(s, st)) live.add(c);
     const ghosts = new Set();
@@ -91,10 +91,11 @@
       const c = s.objects[r.id];
       const refs = G.refsAt(s, r.id).map(ref => {
         if (ref.kind === 'head' && ref.branch) return `<span class="ref ref-head">HEAD</span><span class="ref ref-branch">${esc(ref.branch)}</span>`;
-        return `<span class="ref ref-${ref.kind}">${esc(ref.kind === 'tag' ? '🏷 ' + ref.name.slice(5) : ref.name)}</span>`;
+        return `<span class="ref ref-${ref.kind}"${ref.kind === 'remote' ? ' title="Rama remota: dónde estaba esta rama en el remoto la última vez que hablaste con él"' : ''}>${esc(ref.kind === 'tag' ? '🏷 ' + ref.name.slice(5) : ref.kind === 'remote' ? '☁ ' + ref.name : ref.name)}</span>`;
       }).join('');
       const extra = r.ghost ? '<span class="ref ref-ghost" title="Ninguna rama llega a este commit. Sigue existiendo: búscalo en git reflog.">sin rama</span>' : '';
-      const theirs = s.merge && s.merge.theirs === r.id ? '<span class="ref ref-merge">MERGE_HEAD</span>' : '';
+      const MH = { merge: 'MERGE_HEAD', revert: 'REVERT_HEAD', 'cherry-pick': 'CHERRY_PICK_HEAD', rebase: 'REBASE_HEAD' };
+      const theirs = s.merge && s.merge.theirs === r.id ? `<span class="ref ref-merge">${MH[s.merge.kind] || 'MERGE_HEAD'}</span>` : '';
       rows += `<button class="g-row${r.ghost ? ' ghost' : ''}${r.id === selected ? ' sel' : ''}${r.id === compare ? ' cmp' : ''}" data-id="${r.id}" style="top:${r.row * ROW}px;padding-left:${w + 4}px" title="${esc(c.message)}">` +
         `<code class="g-hash">${r.id.slice(0, 7)}</code>${refs}${theirs}${extra}<span class="g-msg">${esc(G.firstLine(c.message))}</span></button>`;
     }

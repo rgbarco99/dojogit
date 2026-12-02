@@ -91,17 +91,28 @@
       files: { ...files },              // directorio de trabajo: ruta → texto
       index: {},                        // staging: ruta → id de blob
       objects: {},                      // id → { type: 'blob' | 'commit', ... }
-      refs: { heads: {}, tags: {} },
+      refs: { heads: {}, tags: {}, remotes: {} },  // remotes: ramas remotas, 'origin/main' → id
       HEAD: { type: 'ref', name: 'main' },
       reflog: [],                       // { id, msg }, el más reciente primero
       stash: [],
-      merge: null,                      // fusión (o revert) a medias con conflictos
+      merge: null,                      // fusión, revert, cherry-pick o rebase a medias con conflictos
       config: { 'user.name': 'Estudiante', 'user.email': 'estudiante@dojo.git' },
+      remotes: {},                      // nombre → url
+      upstream: {},                     // rama local → rama remota que sigue ('origin/main')
+      server: {},                       // el «internet» simulado: url → { objects, heads, tags, head }
       seq: 0,
       clock: 0,
     };
   }
   const clone = s => JSON.parse(JSON.stringify(s));
+  /** Completa un estado guardado por una versión anterior. */
+  function upgrade(s) {
+    if (!s.refs.remotes) s.refs.remotes = {};
+    if (!s.remotes) s.remotes = {};
+    if (!s.upstream) s.upstream = {};
+    if (!s.server) s.server = {};
+    return s;
+  }
 
   function putBlob(s, content) {
     const id = blobId(content);
@@ -119,15 +130,17 @@
   const headId = s => (s.HEAD.type === 'ref' ? s.refs.heads[s.HEAD.name] || null : s.HEAD.id);
   const branchName = s => (s.HEAD.type === 'ref' ? s.HEAD.name : null);
 
-  function makeCommit(s, tree, parents, message) {
+  /** Crea un commit. `who` conserva el autor original (cherry-pick, rebase); `store` permite crearlo en un remoto. */
+  function makeCommit(s, tree, parents, message, who = null, store = s.objects) {
     const time = s.clock = Math.max(s.clock + 1, Math.floor(Date.now() / 1000));
-    const author = s.config['user.name'], email = s.config['user.email'];
+    const author = who ? who.author : s.config['user.name'], email = who ? who.email : s.config['user.email'];
+    const committer = `${s.config['user.name']} <${s.config['user.email']}>`;
     const treeId = sha1('tree\n' + Object.keys(tree).sort().map(p => `${tree[p]} ${p}\n`).join(''));
     const id = sha1(
       `commit\ntree ${treeId}\n` + parents.map(p => `parent ${p}\n`).join('') +
-      `author ${author} <${email}> ${time}\ncommitter ${author} <${email}> ${time}\n\n${message}\n`
+      `author ${author} <${email}> ${time}\ncommitter ${who && who.self ? `${author} <${email}>` : committer} ${time}\n\n${message}\n`
     );
-    s.objects[id] = { type: 'commit', tree: { ...tree }, parents, message, author, email, time, seq: ++s.seq };
+    store[id] = { type: 'commit', tree: { ...tree }, parents, message, author, email, time, seq: ++s.seq };
     return id;
   }
 
@@ -180,6 +193,8 @@
       id = s.refs.heads[base];
     } else if (s.refs.tags[base]) {
       id = s.refs.tags[base].target;
+    } else if (s.refs.remotes[base.replace(/^remotes\//, '')]) {
+      id = s.refs.remotes[base.replace(/^remotes\//, '')];
     } else if (/^[0-9a-f]{4,40}$/.test(base)) {
       const ms = Object.keys(s.objects).filter(k => k.startsWith(base) && s.objects[k].type === 'commit');
       if (ms.length > 1) throw fail(`error: el id corto ${base} es ambiguo`);
@@ -417,8 +432,17 @@
     if (s.HEAD.type === 'detached' && s.HEAD.id === id) r.push({ kind: 'head', name: 'HEAD' });
     if (hb && s.refs.heads[hb] === id) r.push({ kind: 'head', name: 'HEAD -> ' + hb, branch: hb });
     for (const b of Object.keys(s.refs.heads).sort()) if (s.refs.heads[b] === id && b !== hb) r.push({ kind: 'branch', name: b });
+    for (const t of Object.keys(s.refs.remotes).sort()) if (s.refs.remotes[t] === id) r.push({ kind: 'remote', name: t });
     for (const t of Object.keys(s.refs.tags).sort()) if (s.refs.tags[t].target === id) r.push({ kind: 'tag', name: 'tag: ' + t });
     return r;
+  }
+  /** Commits que tiene `a` y no `b` (ahead) y al revés (behind). */
+  function aheadBehind(s, a, b) {
+    const A = ancestors(s, a), B = ancestors(s, b);
+    let ahead = 0, behind = 0;
+    for (const c of A) if (!B.has(c)) ahead++;
+    for (const c of B) if (!A.has(c)) behind++;
+    return { ahead, behind };
   }
   function decoParts(s, id, cls) {
     const r = refsAt(s, id);
@@ -629,8 +653,7 @@
       res.out.push(L(''), L(g.name, 'hunk'));
       for (const c of g.cmds) res.out.push(P(['   ' + c.padEnd(10), 'branch'], [DOCS.git[c].what.split('. ')[0].replace(/\.$/, ''), '']));
     }
-    res.out.push(L(''), L('Próximamente', 'hunk'));
-    res.out.push(L('   ' + Object.keys(DOCS.soon).join(', '), 'dim'));
+    if (Object.keys(DOCS.soon).length) res.out.push(L(''), L('Próximamente', 'hunk'), L('   ' + Object.keys(DOCS.soon).join(', '), 'dim'));
     res.out.push(L(''), L('Comandos de la consola', 'hunk'));
     for (const [c, d] of Object.entries(DOCS.shell)) res.out.push(P(['   ' + c.padEnd(10), 'file'], [d, '']));
   }
@@ -656,8 +679,11 @@
       `fatal: argumento ambiguo '${what}': revisión desconocida o ruta fuera del árbol de trabajo.`);
   }
   function noMergeInProgress(s, cmd) {
+    const k = s.merge && s.merge.kind;
     if (s.merge) throw failX(
-      'Tienes una fusión a medias. Resuelve los conflictos (edit, git add y git commit) o cancélala con git merge --abort.',
+      k === 'rebase' || k === 'cherry-pick'
+        ? `Estás a mitad de un ${k}. Resuelve los conflictos (edit y git add) y sigue con git ${k} --continue, o cancélalo con git ${k} --abort.`
+        : `Tienes ${k === 'revert' ? 'un revert' : 'una fusión'} a medias. Resuelve los conflictos (edit, git add y git commit) o cancela con git ${k} --abort.`,
       `error: ${cmd} no es posible porque tienes archivos sin fusionar.`,
       'ayuda: Corrígelos en el árbol de trabajo y entonces usa \'git add/rm <archivo>\'',
       'fatal: saliendo por un conflicto no resuelto.');
@@ -730,7 +756,28 @@
     const b = branchName(s);
     res.out.push(b ? L('En la rama ' + b) : L(`HEAD desacoplada en ${short(s.HEAD.id)}`, 'del'));
     if (!headId(s)) res.out.push(L(''), L('No hay commits todavía'));
-    if (s.merge) {
+    const up = b && headId(s) && s.upstream[b];
+    if (up) {
+      const t = s.refs.remotes[up];
+      if (!t) res.out.push(L(`Tu rama está basada en '${up}', pero upstream ha desaparecido.`), L('  (usa "git branch --unset-upstream" para arreglar)', 'dim'));
+      else {
+        const { ahead, behind } = aheadBehind(s, headId(s), t);
+        if (!ahead && !behind) res.out.push(L(`Tu rama está actualizada con '${up}'.`));
+        else if (!behind) res.out.push(L(`Tu rama está adelantada a '${up}' por ${plural(ahead, 'commit', 'commits')}.`), L('  (usa "git push" para publicar tus commits locales)', 'dim'));
+        else if (!ahead) res.out.push(L(`Tu rama está detrás de '${up}' por ${plural(behind, 'commit', 'commits')}, y puede ser avanzada rápido.`), L('  (usa "git pull" para actualizar tu rama local)', 'dim'));
+        else res.out.push(L(`Tu rama y '${up}' han divergido,`), L(`y tienen ${ahead} y ${behind} commits diferentes cada una respectivamente.`), L('  (usa "git pull" para fusionar la rama remota en la tuya)', 'dim'));
+        if (ahead || behind) res.explain.push(`Ojo: git status compara con ${up}, que es lo que sabías del remoto la última vez que hablaste con él (push, fetch o pull). Si alguien ha subido algo después, no lo verás hasta hacer git fetch.`);
+      }
+    }
+    if (s.merge && (s.merge.kind === 'rebase' || s.merge.kind === 'cherry-pick')) {
+      const rb = s.merge.kind === 'rebase', cmd = rb ? 'rebase' : 'cherry-pick';
+      res.out.push(L(''), rb
+        ? L(`Actualmente haciendo rebase de la rama '${s.merge.branch || 'HEAD'}' sobre '${short(s.merge.onto)}'.`)
+        : L(`Actualmente haciendo cherry-pick del commit ${short(s.merge.theirs)}.`));
+      if (st.conflicts.length) res.out.push(L(`  (arregla los conflictos y ejecuta "git ${cmd} --continue")`, 'dim'));
+      else res.out.push(L(`  (todos los conflictos resueltos: ejecuta "git ${cmd} --continue")`, 'dim'));
+      res.out.push(L(`  (usa "git ${cmd} --skip" para omitir este ${rb ? 'parche' : 'commit'})`, 'dim'), L(`  (usa "git ${cmd} --abort" para ${rb ? 'volver a tu rama original' : 'cancelar la operación'})`, 'dim'));
+    } else if (s.merge) {
       const kind = s.merge.kind === 'revert' ? 'revirtiendo' : 'fusionando';
       res.out.push(L(''));
       if (st.conflicts.length) {
@@ -816,6 +863,11 @@
     needRepo(s);
     const o = parseOpts(args, ['a', 'all', 'amend', 'allow-empty', 'no-edit', 'q', 'quiet', 'v'], ['m', 'message'], 'commit');
     if (s.merge && s.merge.conflicts.length) noMergeInProgress(s, 'Hacer un commit');
+    if (s.merge && (s.merge.kind === 'rebase' || (s.merge.kind === 'cherry-pick' && s.merge.todo.length))) {
+      const k = s.merge.kind;
+      throw failX(`Estás a mitad de un ${k}. Sigue con git ${k} --continue: él hará el commit con el mensaje y el autor originales y pasará al siguiente.`,
+        `error: hay un ${k} en curso: usa "git ${k} --continue"`);
+    }
     let msg = o.m ?? o.message;
     const head = headId(s);
     if (o.amend && !head) throw fail('fatal: No tienes nada que enmendar.');
@@ -853,7 +905,8 @@
     if (o.amend) parents = s.objects[head].parents;
     else parents = head ? [head] : [];
     if (s.merge && s.merge.kind === 'merge') parents = [...parents, s.merge.theirs];
-    const id = makeCommit(s, s.index, parents, msg);
+    const picked = s.merge && s.merge.kind === 'cherry-pick' ? s.objects[s.merge.theirs] : null;
+    const id = makeCommit(s, s.index, parents, msg, picked ? { author: picked.author, email: picked.email } : null);
     const kind = o.amend ? 'commit (amend)' : s.merge && s.merge.kind === 'merge' ? 'commit (merge)' : head ? 'commit' : 'commit (initial)';
     moveHead(s, id, `${kind}: ${firstLine(msg)}`);
     const wasMerge = s.merge;
@@ -865,7 +918,8 @@
     if (o.amend) res.explain.push(`--amend no modifica el commit anterior: crea uno nuevo (${short(id)}) que lo sustituye, con otro hash. El viejo, ${short(head)}, queda huérfano (lo verás en git reflog). Por eso no se debe enmendar algo que ya has compartido.`);
     else if (wasMerge) res.explain.push(wasMerge.kind === 'merge'
       ? `Commit de fusión ${short(id)}: tiene dos padres, ${short(parents[0])} y ${short(parents[1])}. Así el historial recuerda que las dos ramas se unieron.`
-      : `Revert terminado: ${short(id)} deshace los cambios del commit indicado, sin borrar nada del historial.`);
+      : wasMerge.kind === 'cherry-pick' ? `Cherry-pick terminado: ${short(id)} es la copia de ${short(wasMerge.theirs)}, con tu resolución del conflicto. Conserva el autor original.`
+        : `Revert terminado: ${short(id)} deshace los cambios del commit indicado, sin borrar nada del historial.`);
     else if (!head) res.explain.push(`¡Primer commit! ${short(id)} es la raíz del historial (no tiene padre) y la rama ${where} nace apuntando a él. El hash es una huella del contenido, el autor, la fecha y el mensaje.`);
     else res.explain.push(`Nuevo commit ${short(id)} con padre ${short(head)}. La rama ${where} avanza hasta él; HEAD la sigue.`);
   };
@@ -879,7 +933,7 @@
     for (const a of o._) { if (/^-\d+$/.test(a)) max = +a.slice(1); else revs.push(a); }
     let starts;
     if (o.all) {
-      starts = [...Object.values(s.refs.heads), ...Object.values(s.refs.tags).map(t => t.target)];
+      starts = [...Object.values(s.refs.heads), ...Object.values(s.refs.remotes), ...Object.values(s.refs.tags).map(t => t.target)];
       if (headId(s)) starts.push(headId(s));
     } else if (revs.length) {
       const range = revs.length === 1 && revs[0].includes('..') ? revs[0].split('..') : null;
@@ -1168,6 +1222,13 @@
     }
   }
 
+  /** «git switch x» sin rama x local: si hay una única rama remota «origin/x», se crea siguiéndola. */
+  function dwimRemote(s, name) {
+    if (s.refs.heads[name]) return null;
+    const m = Object.keys(s.refs.remotes).filter(r => r.slice(r.indexOf('/') + 1) === name);
+    return m.length === 1 ? m[0] : null;
+  }
+
   function prevBranch(s) {
     for (const e of s.reflog) {
       const m = /^checkout: moving from (\S+) to /.exec(e.msg);
@@ -1213,6 +1274,20 @@
       res.explain.push(`HEAD ahora apunta a ${target}, y tus archivos se han puesto como en su último commit (${short(id)}).${carried.length ? ' Los cambios sin guardar te han acompañado porque no chocaban con nada.' : ''}`);
       return;
     }
+    const remoteRef = !detach && dwimRemote(s, target);
+    if (remoteRef) {
+      const id = s.refs.remotes[remoteRef];
+      const carried = checkoutTree(s, id);
+      s.refs.heads[target] = id;
+      s.upstream[target] = remoteRef;
+      s.HEAD = { type: 'ref', name: target };
+      logHead(s, id, `checkout: moving from ${from} to ${target}`);
+      carried.forEach(x => res.out.push(L(`${x.k === 'borrado' ? 'D' : 'M'}\t${x.p}`)));
+      res.out.push(L(`rama '${target}' configurada para rastrear '${remoteRef}'.`), L(`Cambiado a nueva rama '${target}'`));
+      res.actions.push({ type: 'select', id });
+      res.explain.push(`No tenías una rama ${target}, pero sí ${remoteRef}, descargada del remoto. Git ha creado tu rama ${target} en el mismo commit y la ha enlazado con ${remoteRef}: tus commits irán a ella y podrás subirlos con git push.`);
+      return;
+    }
     if (how === 'switch' && !detach) {
       if (tryResolve(s, target)) throw failX(`Para visitar un commit suelto usa git switch --detach ${target} (o git checkout ${target}).`,
         `fatal: se esperaba una rama, se obtuvo commit '${target}'`, `ayuda: Si quieres desacoplar HEAD en el commit, prueba de nuevo con la opción --detach.`);
@@ -1247,7 +1322,7 @@
     const pos = o._;
     let rev = null, paths = [...(o.paths || [])];
     if (o['--']) { rev = pos[0] || null; }
-    else if (pos.length === 1 && (s.refs.heads[pos[0]] || tryResolve(s, pos[0]) || pos[0] === '-') && !(pos[0] in s.files)) {
+    else if (pos.length === 1 && (s.refs.heads[pos[0]] || tryResolve(s, pos[0]) || dwimRemote(s, pos[0]) || pos[0] === '-') && !(pos[0] in s.files)) {
       const t = pos[0] === '-' ? prevBranch(s) : pos[0];
       if (!t) throw fail('error: no hay rama anterior a la que volver');
       return switchTo(s, res, t, { detach: o.detach });
@@ -1286,9 +1361,32 @@
 
   GIT.branch = (s, args, res) => {
     needRepo(s);
-    const o = parseOpts(args, ['d', 'D', 'delete', 'm', 'M', 'move', 'v', 'vv', 'a', 'all', 'l', 'list', 'show-current', 'f', 'force', 'merged', 'no-merged'], [], 'branch');
+    const o = parseOpts(args, ['d', 'D', 'delete', 'm', 'M', 'move', 'v', 'vv', 'a', 'all', 'r', 'remotes', 'l', 'list', 'show-current', 'f', 'force', 'merged', 'no-merged', 'unset-upstream'], ['u', 'set-upstream-to'], 'branch');
     if (o['show-current']) { if (branchName(s)) res.out.push(L(branchName(s))); return; }
     const pos = o._;
+    const setUp = o.u || o['set-upstream-to'];
+    if (setUp || o['unset-upstream']) {
+      const b = pos[0] || branchName(s);
+      if (!b || !s.refs.heads[b]) throw fail(`fatal: la rama '${b || 'HEAD'}' no existe`);
+      if (o['unset-upstream']) {
+        delete s.upstream[b];
+        res.explain.push(`${b} ya no sigue a ninguna rama remota: git push y git pull sin argumentos no sabrán adónde ir.`);
+        return;
+      }
+      if (!s.refs.remotes[setUp]) throw failX(`No conozco la rama remota ${setUp}. Las que hay las ves con git branch -r (si falta alguna, haz git fetch).`,
+        `error: la rama upstream solicitada '${setUp}' no existe`);
+      s.upstream[b] = setUp;
+      res.out.push(L(`rama '${b}' configurada para rastrear '${setUp}'.`));
+      res.explain.push(`Ahora ${b} sigue a ${setUp}: git status te dirá cuántos commits llevas de ventaja o de retraso, y git push / git pull sin argumentos sabrán adónde ir.`);
+      return;
+    }
+    if (o.r || o.remotes) {
+      for (const r of Object.keys(s.refs.remotes).sort()) res.out.push(P(['  ' + r, 'remote'], ...(o.v || o.vv ? [[` ${short(s.refs.remotes[r])} ${firstLine(s.objects[s.refs.remotes[r]].message)}`, '']] : [])));
+      res.explain.push(Object.keys(s.refs.remotes).length
+        ? 'Ramas remotas: tu copia de cómo estaban las ramas del remoto la última vez que hablaste con él. No las mueves tú: se actualizan con fetch, pull y push.'
+        : 'No hay ramas remotas. Aparecen al hacer git clone, git fetch o git push.');
+      return;
+    }
     if (o.d || o.D || o.delete) {
       if (!pos.length) throw fail('fatal: el nombre de la rama es obligatorio');
       for (const b of pos) {
@@ -1336,11 +1434,21 @@
       const h = headId(s);
       list = names.filter(n => isAncestor(s, s.refs.heads[n], h) === !!o.merged);
     }
+    const vv = o.vv || args.includes('-vv');
     for (const n of list) {
       const id = s.refs.heads[n];
-      const extra = o.v || o.vv ? [[` ${short(id)} ${firstLine(s.objects[id].message)}`, '']] : [];
+      const extra = o.v || o.vv ? [[` ${short(id)} `, 'hash']] : [];
+      const up = s.upstream[n];
+      if (vv && up) {
+        const t = s.refs.remotes[up];
+        const ab = t ? aheadBehind(s, id, t) : null;
+        const info = !ab ? ': desaparecido' : [ab.ahead && `adelante ${ab.ahead}`, ab.behind && `detrás ${ab.behind}`].filter(Boolean).join(', ');
+        extra.push(['[', ''], [up, 'remote'], [info && !info.startsWith(':') ? ': ' + info : info, ''], ['] ', '']);
+      }
+      if (o.v || o.vv) extra.push([firstLine(s.objects[id].message), '']);
       res.out.push(n === cur ? P(['* ', 'head'], [n, 'head'], ...extra) : P(['  ' + n, ''], ...extra));
     }
+    if (o.a || o.all) for (const r of Object.keys(s.refs.remotes).sort()) res.out.push(P(['  remotes/' + r, 'remote']));
     if (!names.length && cur) res.explain.push(`Aún no hay ramas: ${cur} nacerá con tu primer commit.`);
     else res.explain.push('El asterisco marca la rama en la que estás (a la que apunta HEAD). Cada rama es solo un puntero a un commit: mira las etiquetas en el grafo.');
   };
@@ -1387,7 +1495,7 @@
     if (o['ff-only']) throw fail('fatal: No es posible hacer fast-forward, abortando.');
     const base = mergeBase(s, ours, theirs);
     const m = mergeMaps(contents(s, treeOf(s, base)), before, contents(s, treeOf(s, theirs)), 'HEAD', rev);
-    const msg = o.m || `Merge ${s.refs.heads[rev] ? 'branch' : 'commit'} '${rev}'${here !== 'main' && here !== 'master' && here !== 'HEAD' ? ' into ' + here : ''}`;
+    const msg = o.m || `Merge ${s.refs.heads[rev] ? 'branch' : s.refs.remotes[rev] ? 'remote-tracking branch' : 'commit'} '${rev}'${here !== 'main' && here !== 'master' && here !== 'HEAD' ? ' into ' + here : ''}`;
     applyMergeResult(s, m);
     for (const p of m.auto) res.out.push(L(`Auto-fusionando ${p}`));
     if (m.conflicts.length) {
@@ -1616,6 +1724,608 @@
     res.explain.push(`Tus cambios están en el cajón (stash@{0}) y el directorio vuelve a estar limpio, como en ${short(head)}. Ya puedes cambiar de rama; recupéralos luego con git stash pop.${!untracked && st.untracked.length ? ' Ojo: los archivos sin seguimiento no se guardan (usa -u para incluirlos).' : ''}`);
   };
 
+  /* ══════════════════════ Reescribir la historia: cherry-pick y rebase ══════════════════════ */
+  /** Aplica sobre HEAD los cambios que introdujo `id` (fusión a tres bandas con su padre como base). */
+  function pickOnto(s, id) {
+    const c = s.objects[id];
+    const m = mergeMaps(contents(s, treeOf(s, c.parents[0])), contents(s, treeOf(s, headId(s))), contents(s, c.tree),
+      'HEAD', `${short(id)} (${firstLine(c.message)})`);
+    applyMergeResult(s, m);
+    return m;
+  }
+  /** ¿Staging es idéntico a HEAD? (el commit copiado no aporta nada) */
+  const indexIsHead = s => diffMaps(contents(s, treeOf(s, headId(s))), contents(s, s.index)).length === 0;
+  /** Confirma lo que hay en staging como copia de `id`: mismo mensaje y autor, padre nuevo. */
+  function commitCopy(s, id, msg, reflog) {
+    const c = s.objects[id];
+    const nid = makeCommit(s, s.index, [headId(s)], msg, { author: c.author, email: c.email });
+    moveHead(s, nid, `${reflog}: ${firstLine(msg)}`);
+    return nid;
+  }
+  function conflictLines(res, m) {
+    for (const p of m.conflicts) res.out.push(L(`Auto-fusionando ${p}`), L(`CONFLICTO (contenido): Conflicto de fusión en ${p}`, 'del'));
+  }
+  function needClean(s, what) {
+    const st = status(s);
+    if (st.staged.length || st.unstaged.length) throw failX(`Antes de ${what}, deja el árbol limpio: haz commit de tus cambios o guárdalos con git stash.`,
+      `error: no se puede hacer ${what}: tienes cambios sin confirmar.`, 'error: Por favor, confírmalos o guárdalos en un stash.');
+  }
+  /** Commits de un rango a..b (sin fusiones), del más antiguo al más nuevo. */
+  function rangeList(s, a, b) {
+    const excl = ancestors(s, a);
+    return [...ancestors(s, b)].filter(c => !excl.has(c) && s.objects[c].parents.length < 2).sort((x, y) => s.objects[x].seq - s.objects[y].seq);
+  }
+
+  GIT['cherry-pick'] = (s, args, res) => {
+    needRepo(s);
+    const o = parseOpts(args, ['continue', 'abort', 'skip', 'x'], [], 'cherry-pick');
+    const cp = s.merge && s.merge.kind === 'cherry-pick' ? s.merge : null;
+    const none = () => fail('error: no hay ningún cherry-pick en curso');
+    if (o.abort) {
+      if (!cp) throw none();
+      if (headId(s) !== cp.orig) moveHead(s, cp.orig, 'cherry-pick: abort');
+      hardReset(s, cp.orig);
+      res.actions.push({ type: 'select', id: cp.orig });
+      res.explain.push('Cherry-pick cancelado: tu rama vuelve a estar como antes de empezar.');
+      return;
+    }
+    if (o.skip) {
+      if (!cp) throw none();
+      hardReset(s, headId(s));
+      res.out.push(L(`Se omite ${short(cp.theirs)}.`, 'dim'));
+      return runPicks(s, cp.todo, res, cp);
+    }
+    if (o.continue) {
+      if (!cp) throw none();
+      if (cp.conflicts.length) throw failX(`Aún hay conflictos en ${cp.conflicts.join(', ')}: edita el archivo, quita los marcadores y márcalo con git add.`,
+        ...cp.conflicts.map(p => `error: ${p}: necesita fusión`), 'ayuda: corrige los conflictos, márcalos con git add y vuelve a ejecutar git cherry-pick --continue');
+      s.merge = null;
+      if (indexIsHead(s)) res.out.push(L(`Se omite ${short(cp.theirs)}: tras resolver el conflicto, no aporta ningún cambio.`, 'dim'));
+      else {
+        const before = contents(s, treeOf(s, headId(s)));
+        const nid = commitCopy(s, cp.theirs, cp.msg, 'cherry-pick');
+        printCopy(s, nid, before, res);
+        cp.made.push([cp.theirs, nid]);
+      }
+      return runPicks(s, cp.todo, res, cp);
+    }
+    if (!o._.length) throw failX('Dile qué commit quieres copiar: git cherry-pick <hash>. Encuéntralo con git log --oneline --all.', 'uso: git cherry-pick <commit>...');
+    needCommit(s);
+    noMergeInProgress(s, 'Hacer cherry-pick');
+    needClean(s, 'cherry-pick');
+    const ids = [];
+    for (const a of o._) {
+      if (a.includes('..')) { const [x, y] = a.split('..'); ids.push(...rangeList(s, resolve(s, x || 'HEAD'), resolve(s, y || 'HEAD'))); }
+      else ids.push(resolve(s, a));
+    }
+    if (!ids.length) throw fail('error: conjunto de commits vacío');
+    runPicks(s, ids, res, { orig: headId(s), x: !!o.x, made: [] });
+  };
+  function printCopy(s, nid, before, res) {
+    const c = s.objects[nid];
+    res.out.push(L(`[${branchName(s) || 'HEAD desacoplada'} ${short(nid)}] ${firstLine(c.message)}`));
+    if (c.author !== s.config['user.name']) res.out.push(L(` Author: ${c.author} <${c.email}>`, 'dim'));
+    res.out.push(...statLines(diffMaps(before, contents(s, s.index))));
+    res.actions.push({ type: 'select', id: nid });
+  }
+  function runPicks(s, ids, res, st) {
+    const todo = ids.slice();
+    while (todo.length) {
+      const id = todo.shift(), c = s.objects[id];
+      if (c.parents.length > 1) throw failX('Copiar un commit de fusión exige elegir uno de sus padres (-m). Es un caso avanzado que el simulador no cubre.',
+        `error: el commit ${short(id)} es una fusión pero no se dio la opción -m.`, 'fatal: cherry-pick falló');
+      const msg = c.message + (st.x ? `\n\n(cherry picked from commit ${id})` : '');
+      const m = pickOnto(s, id);
+      if (m.conflicts.length) {
+        s.merge = { kind: 'cherry-pick', theirs: id, msg, conflicts: m.conflicts, todo, orig: st.orig, x: st.x, made: st.made };
+        conflictLines(res, m);
+        res.out.push(L(`error: no se pudo aplicar ${short(id)}... ${firstLine(c.message)}`, 'err'),
+          L('ayuda: Tras resolver los conflictos, márcalos con "git add <rutas>"', 'dim'),
+          L('ayuda: y ejecuta "git cherry-pick --continue". Para omitir este commit,', 'dim'),
+          L('ayuda: usa "git cherry-pick --skip"; para cancelar, "git cherry-pick --abort".', 'dim'));
+        res.explain.push(`${short(id)} cambia líneas que en tu rama también han cambiado, y git no sabe con cuál quedarse. Resuélvelo con edit ${m.conflicts[0]}, márcalo con git add ${m.conflicts[0]} y sigue con git cherry-pick --continue.`);
+        return;
+      }
+      if (indexIsHead(s)) { res.out.push(L(`aviso: se omite ${short(id)} (${firstLine(c.message)}): sus cambios ya están en tu rama.`, 'warn')); continue; }
+      const before = contents(s, treeOf(s, headId(s)));
+      const nid = commitCopy(s, id, msg, 'cherry-pick');
+      printCopy(s, nid, before, res);
+      st.made.push([id, nid]);
+    }
+    const made = st.made;
+    if (made.length === 1) res.explain.push(`cherry-pick ha copiado los cambios de ${short(made[0][0])} en un commit nuevo, ${short(made[0][1])}, encima de ${branchName(s) || 'HEAD'}. Mismo mensaje, mismo autor y mismos cambios, pero otro hash: su padre es distinto, así que es otro commit. El original sigue intacto en su rama.`);
+    else if (made.length) res.explain.push(`cherry-pick ha copiado ${made.length} commits, en orden: ${made.map(([a, b]) => `${short(a)} → ${short(b)}`).join(', ')}. Cada copia tiene un hash nuevo porque tiene otro padre.`);
+    else res.explain.push('No se ha copiado nada: los cambios ya estaban en tu rama.');
+  }
+
+  GIT.rebase = (s, args, res) => {
+    needRepo(s);
+    const o = parseOpts(args, ['continue', 'abort', 'skip', 'i', 'interactive', 'q', 'quiet'], ['onto'], 'rebase');
+    if (o.i || o.interactive) throw failX('El rebase interactivo abre un editor para reordenar, juntar (squash) o reescribir commits. El simulador aún no lo tiene: aquí puedes practicar el rebase normal.',
+      'error: el modo interactivo (-i) no está disponible en el simulador');
+    const rb = s.merge && s.merge.kind === 'rebase' ? s.merge : null;
+    const none = () => failX('No hay ningún rebase a medias.', 'fatal: No hay un rebase en progreso.');
+    if (o.abort) {
+      if (!rb) throw none();
+      if (rb.branch) { s.refs.heads[rb.branch] = rb.orig; s.HEAD = { type: 'ref', name: rb.branch }; }
+      else s.HEAD = { type: 'detached', id: rb.orig };
+      hardReset(s, rb.orig);
+      logHead(s, rb.orig, `rebase (abort): returning to ${rb.branch ? 'refs/heads/' + rb.branch : rb.orig}`);
+      res.actions.push({ type: 'select', id: rb.orig });
+      res.explain.push(`Rebase cancelado: ${rb.branch || 'HEAD'} vuelve a estar exactamente como antes de empezar. Las copias que ya se habían hecho se quedan sin rama (las verás atenuadas).`);
+      return;
+    }
+    if (o.continue || o.skip) {
+      if (!rb) throw none();
+      if (o.continue) {
+        if (rb.conflicts.length) throw failX(`Aún hay conflictos en ${rb.conflicts.join(', ')}: edita, quita los marcadores y haz git add antes de continuar.`,
+          ...rb.conflicts.map(p => `${p}: necesita fusión`), 'Tienes que editar todos los conflictos de fusión y luego marcarlos como resueltos usando git add');
+        s.merge = null;
+        if (indexIsHead(s)) res.out.push(L(`Se omite ${short(rb.theirs)}: tras resolver el conflicto, no aporta ningún cambio.`, 'dim'));
+        else rb.map.push([rb.theirs, commitCopy(s, rb.theirs, rb.msg, 'rebase (continue)')]);
+      } else {
+        hardReset(s, headId(s));
+        res.out.push(L(`Se omite ${short(rb.theirs)}.`, 'dim'));
+      }
+      return runRebase(s, res, rb);
+    }
+    if (s.merge) noMergeInProgress(s, 'Hacer rebase');
+    needCommit(s);
+    needClean(s, 'rebase');
+    if (o._[1]) switchTo(s, { out: [], explain: [], actions: [] }, o._[1], {});
+    let upName = o._[0];
+    if (!upName) {
+      const b = branchName(s), up = b && s.upstream[b];
+      if (!up) throw failX('Dile encima de qué rama quieres recolocar la tuya, por ejemplo: git rebase main.',
+        'fatal: no hay información de upstream para la rama actual.', 'uso: git rebase <rama-base>');
+      upName = up;
+    }
+    const upstream = resolve(s, upName);
+    const onto = o.onto ? resolve(s, o.onto) : upstream;
+    const ontoName = o.onto || upName;
+    const head = headId(s), branch = branchName(s);
+    if (!o.onto && isAncestor(s, upstream, head)) {
+      res.out.push(L(`La rama actual ${branch || 'HEAD'} está actualizada.`));
+      res.explain.push(`${branch || 'HEAD'} ya está construida encima de ${upName}: no hay nada que recolocar.`);
+      return;
+    }
+    const todo = rangeList(s, upstream, head);
+    checkoutTree(s, onto);
+    s.HEAD = { type: 'detached', id: onto };
+    logHead(s, onto, `rebase (start): checkout ${ontoName}`);
+    runRebase(s, res, { branch, orig: head, onto, ontoName, todo, map: [] });
+  };
+  function runRebase(s, res, rb) {
+    const todo = rb.todo.slice();
+    const total = rb.map.length + todo.length + (rb.skipped || 0);
+    while (todo.length) {
+      const id = todo.shift(), c = s.objects[id];
+      const m = pickOnto(s, id);
+      if (m.conflicts.length) {
+        s.merge = { ...rb, kind: 'rebase', theirs: id, msg: c.message, conflicts: m.conflicts, todo, step: total - todo.length, total };
+        conflictLines(res, m);
+        res.out.push(L(`error: no se pudo aplicar ${short(id)}... ${firstLine(c.message)}`, 'err'),
+          L('ayuda: Resuelve los conflictos, márcalos con "git add <archivo>" y', 'dim'),
+          L('ayuda: ejecuta "git rebase --continue". Para omitir este commit, usa', 'dim'),
+          L('ayuda: "git rebase --skip"; para volver al principio, "git rebase --abort".', 'dim'));
+        res.explain.push(`Conflicto al copiar ${short(id)} («${firstLine(c.message)}») encima de ${rb.ontoName}: los dos tocan las mismas líneas. Estás a mitad del rebase, con HEAD desacoplada. Resuélvelo con edit ${m.conflicts[0]}, git add ${m.conflicts[0]} y git rebase --continue.`);
+        return;
+      }
+      if (indexIsHead(s)) {
+        res.out.push(L(`aviso: se omite ${short(id)} (${firstLine(c.message)}): sus cambios ya estaban en ${rb.ontoName}`, 'dim'));
+        rb.skipped = (rb.skipped || 0) + 1;
+        continue;
+      }
+      rb.map.push([id, commitCopy(s, id, c.message, 'rebase (pick)')]);
+    }
+    const end = headId(s);
+    if (rb.branch) {
+      s.refs.heads[rb.branch] = end;
+      s.HEAD = { type: 'ref', name: rb.branch };
+      logHead(s, end, `rebase (finish): returning to refs/heads/${rb.branch}`);
+    }
+    res.out.push(L(`Rebase aplicado satisfactoriamente${rb.branch ? ` y actualizado refs/heads/${rb.branch}` : ''}.`));
+    res.actions.push({ type: 'select', id: end });
+    res.explain.push(rb.map.length
+      ? `rebase ha copiado tus commits, uno a uno, encima de ${rb.ontoName}: ${rb.map.map(([a, b]) => `${short(a)} → ${short(b)}`).join(', ')}. Son commits nuevos (otro padre, otro hash); los originales se quedan sin rama y los ves atenuados en el grafo. ⚠ Por eso no se hace rebase de commits ya compartidos: para los demás serían commits distintos.`
+      : `Tus commits ya estaban en ${rb.ontoName}, así que ${rb.branch || 'HEAD'} simplemente se ha movido hasta allí.`);
+  }
+
+  /* ══════════════════════ Remotos ══════════════════════ */
+  // El «servidor» es parte del estado: s.server[url] = { objects, heads, tags, head }.
+  // Tu repositorio solo conoce lo que hay en él a través de las ramas remotas (origin/main...),
+  // que se actualizan con clone, fetch, pull y push.
+  const emptyRepo = () => ({ objects: {}, heads: {}, tags: {}, head: null });
+
+  /** Commits y blobs alcanzables desde `ids` dentro de un almacén de objetos. */
+  function reachable(store, ids) {
+    const seen = new Set();
+    const stack = ids.filter(Boolean);
+    while (stack.length) {
+      const c = stack.pop();
+      if (seen.has(c) || !store[c]) continue;
+      seen.add(c);
+      for (const b of Object.values(store[c].tree)) seen.add(b);
+      stack.push(...store[c].parents);
+    }
+    return seen;
+  }
+  function copyObjects(from, to, ids) {
+    let n = 0;
+    for (const id of reachable(from, ids)) if (!to[id] && from[id]) { to[id] = JSON.parse(JSON.stringify(from[id])); n++; }
+    return n;
+  }
+  function remoteRepo(s, name) {
+    const url = s.remotes[name];
+    if (!url) throw failX(`No hay ningún remoto llamado ${name}. Mira los que tienes con git remote -v.`,
+      `fatal: '${name}' no parece ser un repositorio git`, 'fatal: No se pudo leer del repositorio remoto.', '',
+      'Por favor asegúrate de que tienes los permisos de acceso correctos', 'y que el repositorio existe.');
+    const repo = s.server[url];
+    if (!repo) throw failX('Esa URL no existe en el servidor simulado. Comprueba que está bien escrita (git remote -v).',
+      'remote: Repository not found.', `fatal: repositorio '${url}' no encontrado`);
+    return { url, repo };
+  }
+  const defaultRemote = s => { const n = Object.keys(s.remotes); return n.includes('origin') ? 'origin' : n[0] || null; };
+  const splitUp = up => { const k = up.indexOf('/'); return [up.slice(0, k), up.slice(k + 1)]; };
+  const refLine = (flag, cls, from, to) => P([` ${flag.padEnd(18)} `, cls], [`${from.padEnd(10)} -> ${to}`, '']);
+
+  /** Descarga del remoto los commits nuevos y actualiza sus ramas remotas. Devuelve cuántas cambiaron. */
+  function doFetch(s, name, res, prune) {
+    const { url, repo } = remoteRepo(s, name);
+    const lines = [];
+    for (const b of Object.keys(repo.heads).sort()) {
+      const id = repo.heads[b], ref = `${name}/${b}`, old = s.refs.remotes[ref];
+      copyObjects(repo.objects, s.objects, [id]);
+      if (old === id) continue;
+      s.refs.remotes[ref] = id;
+      if (!old) lines.push(refLine('* [nueva rama]', 'add', b, ref));
+      else if (isAncestor(s, old, id)) lines.push(L(`    ${(short(old) + '..' + short(id)).padEnd(18)} ${b.padEnd(10)} -> ${ref}`));
+      else lines.push(refLine(`+ ${short(old)}...${short(id)}`, 'del', b, ref + '  (actualización forzada)'));
+    }
+    for (const ref of Object.keys(s.refs.remotes)) {
+      if (!ref.startsWith(name + '/') || ref.slice(name.length + 1) in repo.heads) continue;
+      if (prune) { delete s.refs.remotes[ref]; lines.push(refLine('- [eliminado]', 'del', '(nada)', ref)); }
+    }
+    for (const t of Object.keys(repo.tags).sort()) {
+      if (s.refs.tags[t]) continue;
+      copyObjects(repo.objects, s.objects, [repo.tags[t].target]);
+      s.refs.tags[t] = { ...repo.tags[t] };
+      lines.push(refLine('* [nueva etiqueta]', 'add', t, t));
+    }
+    if (lines.length) res.out.push(L('Desde ' + url, 'dim'), ...lines);
+    return lines.length;
+  }
+
+  GIT.remote = (s, args, res) => {
+    needRepo(s);
+    const sub = args[0] && !args[0].startsWith('-') ? args[0] : null;
+    const rest = sub ? args.slice(1) : args;
+    const pos = rest.filter(a => !a.startsWith('-'));
+    const verbose = rest.includes('-v') || rest.includes('--verbose');
+    const names = Object.keys(s.remotes);
+    if (!sub) {
+      for (const n of names) {
+        if (verbose) res.out.push(P([n, 'remote'], [`\t${s.remotes[n]} (fetch)`, '']), P([n, 'remote'], [`\t${s.remotes[n]} (push)`, '']));
+        else res.out.push(L(n, 'remote'));
+      }
+      res.explain.push(names.length
+        ? 'Un remoto es solo un nombre corto para la URL de otra copia del repositorio. Por convenio, el principal se llama origin.'
+        : 'No hay remotos todavía. Añade uno con git remote add origin <url>.');
+      return;
+    }
+    const need = n => { if (!s.remotes[n]) throw fail(`error: No existe el remoto '${n}'`); };
+    if (sub === 'add') {
+      const [n, url] = pos;
+      if (!n || !url) throw fail('uso: git remote add <nombre> <url>');
+      if (n.includes('/')) throw fail(`fatal: '${n}' no es un nombre de remoto válido`);
+      validBranchName(n);
+      if (s.remotes[n]) throw fail(`error: el remoto ${n} ya existe.`);
+      s.remotes[n] = url;
+      const created = !s.server[url];
+      if (created) s.server[url] = emptyRepo();
+      res.explain.push(`Ahora «${n}» es un alias de ${url}. Todavía no se ha enviado ni descargado nada: de eso se encargan git push y git fetch.${created ? ' (En el dojo, el servidor crea al vuelo un repositorio vacío en esa URL, como si lo acabaras de crear en GitHub.)' : ''}`);
+      return;
+    }
+    if (sub === 'remove' || sub === 'rm') {
+      const [n] = pos;
+      need(n);
+      delete s.remotes[n];
+      for (const r of Object.keys(s.refs.remotes)) if (r.startsWith(n + '/')) delete s.refs.remotes[r];
+      for (const b of Object.keys(s.upstream)) if (s.upstream[b].startsWith(n + '/')) delete s.upstream[b];
+      res.explain.push(`Has quitado el remoto ${n} y sus ramas remotas. El repositorio del servidor sigue existiendo: solo has olvidado su dirección.`);
+      return;
+    }
+    if (sub === 'rename') {
+      const [a, b] = pos;
+      need(a);
+      if (!b || s.remotes[b]) throw fail(`error: el remoto ${b} ya existe.`);
+      s.remotes[b] = s.remotes[a]; delete s.remotes[a];
+      for (const r of Object.keys(s.refs.remotes)) if (r.startsWith(a + '/')) { s.refs.remotes[b + r.slice(a.length)] = s.refs.remotes[r]; delete s.refs.remotes[r]; }
+      for (const k of Object.keys(s.upstream)) if (s.upstream[k].startsWith(a + '/')) s.upstream[k] = b + s.upstream[k].slice(a.length);
+      res.explain.push(`El remoto ${a} ahora se llama ${b}, y sus ramas remotas también (${b}/...).`);
+      return;
+    }
+    if (sub === 'get-url') { need(pos[0]); res.out.push(L(s.remotes[pos[0]])); return; }
+    if (sub === 'set-url') {
+      const [n, url] = pos;
+      need(n);
+      if (!url) throw fail('uso: git remote set-url <nombre> <url>');
+      s.remotes[n] = url;
+      if (!s.server[url]) s.server[url] = emptyRepo();
+      return;
+    }
+    if (sub === 'show') {
+      const [n] = pos;
+      const { url, repo } = remoteRepo(s, n || defaultRemote(s) || '');
+      res.out.push(L(`* remoto ${n || defaultRemote(s)}`), L(`  URL para obtener: ${url}`), L(`  URL para publicar: ${url}`), L(`  Rama HEAD: ${repo.head || '(desconocida)'}`), L('  Ramas remotas:'));
+      for (const b of Object.keys(repo.heads).sort()) res.out.push(L(`    ${b.padEnd(10)} ${s.refs.remotes[`${n || defaultRemote(s)}/${b}`] ? 'rastreada' : 'nueva (el próximo fetch la guardará)'}`));
+      return;
+    }
+    throw fail(`error: subcomando desconocido: ${sub}`, 'uso: git remote [-v] | add | remove | rename | get-url | set-url | show');
+  };
+
+  GIT.clone = (s, args, res) => {
+    const o = parseOpts(args, ['q', 'quiet'], ['b', 'branch', 'o', 'origin'], 'clone');
+    const url = o._[0];
+    if (!url) throw fail('fatal: Tienes que especificar un repositorio para clonar.');
+    if (s.initialized) throw failX('Ya estás dentro de un repositorio. En el dojo solo hay una carpeta: para clonar, empieza de cero con el botón «Reiniciar».',
+      "fatal: la ruta de destino '.' ya existe y no es un directorio vacío.");
+    const dir = url.replace(/\/+$/, '').split('/').pop().replace(/\.git$/, '') || 'repo';
+    res.out.push(L(`Clonando en '${dir}'...`));
+    const repo = s.server[url];
+    if (!repo) throw failX('Esa URL no existe en el servidor simulado. Comprueba que la has copiado bien.',
+      'remote: Repository not found.', `fatal: repositorio '${url}' no encontrado`);
+    const name = o.o || o.origin || 'origin';
+    s.initialized = true;
+    s.remotes[name] = url;
+    s.files = {};
+    s.index = {};
+    const n = Object.keys(repo.objects).length;
+    doFetch(s, name, { out: [], explain: [], actions: [] });
+    const heads = Object.keys(repo.heads);
+    if (!heads.length) {
+      s.HEAD = { type: 'ref', name: o.b || o.branch || 'main' };
+      res.out.push(L('aviso: Pareces haber clonado un repositorio vacío.', 'warn'));
+      res.explain.push(`El repositorio está vacío: tienes el remoto ${name} configurado, pero aún no hay commits. Haz el primero y súbelo con git push -u ${name} ${s.HEAD.name}.`);
+      return;
+    }
+    const b = o.b || o.branch || (repo.head && repo.heads[repo.head] ? repo.head : heads.includes('main') ? 'main' : heads[0]);
+    if (!repo.heads[b]) throw fail(`fatal: La rama remota ${b} no se encontró en upstream ${name}`);
+    const id = repo.heads[b];
+    s.refs.heads[b] = id;
+    s.upstream[b] = `${name}/${b}`;
+    s.HEAD = { type: 'ref', name: b };
+    s.index = { ...treeOf(s, id) };
+    s.files = contents(s, s.index);
+    logHead(s, id, `clone: from ${url}`);
+    res.out.push(L(`remote: Enumerando objetos: ${n}, listo.`, 'dim'), L(`Recibiendo objetos: 100% (${n}/${n}), listo.`, 'dim'));
+    res.actions.push({ type: 'select', id });
+    res.explain.push(`Te has traído el repositorio entero: todos los commits, no solo la última versión. clone también ha creado el remoto «${name}» (${url}), las ramas remotas (${Object.keys(repo.heads).map(h => name + '/' + h).join(', ')}) y tu rama ${b}, ya enlazada con ${name}/${b}. En un git real se crearía la carpeta ${dir}; aquí, la carpeta del dojo se convierte en el clon.`);
+  };
+
+  GIT.fetch = (s, args, res) => {
+    needRepo(s);
+    const o = parseOpts(args, ['all', 'prune', 'p', 'q', 'quiet', 'v', 'tags'], [], 'fetch');
+    const cur = branchName(s);
+    const names = o.all ? Object.keys(s.remotes) : [o._[0] || (cur && s.upstream[cur] ? splitUp(s.upstream[cur])[0] : defaultRemote(s))];
+    if (!names[0]) throw failX('No hay ningún remoto del que descargar. Añade uno con git remote add origin <url>, o empieza con git clone.',
+      'fatal: no hay ningún repositorio remoto configurado.');
+    let n = 0;
+    for (const r of names) n += doFetch(s, r, res, o.prune || o.p);
+    const up = cur && s.upstream[cur];
+    let tip = '';
+    if (up && s.refs.remotes[up] && headId(s)) {
+      const { behind } = aheadBehind(s, headId(s), s.refs.remotes[up]);
+      if (behind) tip = ` Fíjate en el grafo: ${up} ha avanzado y ${cur} sigue donde estaba. Para integrarlo: git merge ${up} (o git pull, que hace fetch + merge).`;
+    }
+    res.explain.push(n
+      ? `fetch ha descargado lo nuevo de ${names.join(', ')} y ha movido tus ramas remotas, pero no ha tocado tus ramas ni tus archivos.${tip}`
+      : 'No había nada nuevo en el remoto: tus ramas remotas ya estaban al día.');
+  };
+
+  GIT.pull = (s, args, res) => {
+    needRepo(s);
+    const o = parseOpts(args, ['rebase', 'r', 'no-rebase', 'ff-only', 'no-ff', 'ff', 'q', 'quiet'], [], 'pull');
+    noMergeInProgress(s, 'Hacer pull');
+    const cur = branchName(s);
+    let [remote, rb] = o._;
+    if (!remote) {
+      const up = cur && s.upstream[cur];
+      if (!up) {
+        if (!Object.keys(s.remotes).length) throw failX('No hay ningún remoto del que traer cambios. Añade uno con git remote add origin <url>.',
+          'fatal: no hay ningún repositorio remoto configurado para hacer pull.');
+        throw failX(`Tu rama ${cur || 'actual'} no está enlazada con ninguna rama remota, así que git no sabe de dónde traer. Dilo tú (git pull origin ${cur || 'main'}) o enlázala con git branch -u origin/${cur || 'main'}.`,
+          'No hay información de rastreo para la rama actual.', 'Por favor especifica con qué rama quieres fusionar.', '',
+          '    git pull <remoto> <rama>', '', 'Si deseas configurar el rastreo de información para esta rama, puedes hacerlo con:', '',
+          `    git branch --set-upstream-to=<remoto>/<rama> ${cur || ''}`);
+      }
+      [remote, rb] = splitUp(up);
+    } else if (!rb) {
+      const up = cur && s.upstream[cur];
+      rb = up && up.startsWith(remote + '/') ? splitUp(up)[1] : cur;
+    }
+    const { url } = remoteRepo(s, remote);
+    doFetch(s, remote, res);
+    const ref = `${remote}/${rb}`;
+    const theirs = s.refs.remotes[ref];
+    if (!theirs) throw fail(`fatal: no se encontró la referencia remota ${rb}`);
+    const how = o.rebase || o.r ? 'rebase' : 'merge';
+    res.explain.push(`git pull = git fetch + git ${how}: primero ha descargado lo nuevo de ${remote} (actualizando ${ref}) y luego lo integra en ${cur || 'HEAD'}.`);
+    if (!headId(s)) {
+      checkoutTree(s, theirs);
+      moveHead(s, theirs, `pull: from ${url}`);
+      if (cur && !s.upstream[cur]) s.upstream[cur] = ref;
+      res.actions.push({ type: 'select', id: theirs });
+      return;
+    }
+    if (how === 'rebase') return GIT.rebase(s, [ref], res);
+    GIT.merge(s, [ref, ...(o['ff-only'] ? ['--ff-only'] : []), ...(o['no-ff'] ? ['--no-ff'] : []), '-m', `Merge branch '${rb}' of ${url}`], res);
+  };
+
+  GIT.push = (s, args, res) => {
+    needRepo(s);
+    const o = parseOpts(args, ['u', 'set-upstream', 'f', 'force', 'force-with-lease', 'tags', 'd', 'delete', 'all', 'q', 'quiet', 'v'], [], 'push');
+    let [remote, ...specs] = o._;
+    const cur = branchName(s);
+    if (!remote) {
+      if (!Object.keys(s.remotes).length) throw failX('Aún no hay ningún remoto al que subir. Añádelo con git remote add origin <url>.',
+        'fatal: No hay destino configurado para push.', 'Especifica la URL desde la línea de comandos o configura un repositorio remoto usando', '',
+        '    git remote add <nombre> <url>', '', 'y luego haz push usando el nombre del remoto', '', '    git push <nombre>');
+      if (!cur) throw fail('fatal: No estás en una rama actualmente.', 'Para hacer push de la historia hasta el HEAD actual, usa', '', '    git push origin HEAD:<nombre-de-rama-remota>');
+      const up = s.upstream[cur];
+      if (!up) throw failX(`${cur} aún no está enlazada con ninguna rama del remoto. La primera vez usa git push -u ${defaultRemote(s)} ${cur}: sube la rama y recuerda el enlace para los próximos push y pull.`,
+        `fatal: La rama actual ${cur} no tiene una rama upstream.`, 'Para empujar la rama actual y configurar el remoto como upstream, usa', '',
+        `    git push --set-upstream ${defaultRemote(s)} ${cur}`);
+      remote = splitUp(up)[0];
+    }
+    const { url, repo } = remoteRepo(s, remote);
+    const pairs = [];
+    if (o.d || o.delete) specs.forEach(b => pairs.push({ del: true, dst: b }));
+    else if (o.all) Object.keys(s.refs.heads).sort().forEach(b => pairs.push({ src: b, dst: b }));
+    else if (specs.length) {
+      for (const sp of specs) {
+        let [a, b] = sp.includes(':') ? sp.split(':') : [sp, null];
+        if (!a) { pairs.push({ del: true, dst: b }); continue; }
+        if (a === 'HEAD') a = cur || a;
+        if (s.refs.tags[a] && !s.refs.heads[a]) { pairs.push({ tag: a }); continue; }
+        if (!s.refs.heads[a] && !tryResolve(s, a)) throw failX(`No tienes ninguna rama llamada ${a}. Mira las tuyas con git branch.`,
+          `error: src refspec ${a} no concuerda con ninguno`, `error: falló el push de algunas referencias a '${url}'`);
+        if (!b && !s.refs.heads[a]) throw fail(`error: para subir un commit suelto, di a qué rama: git push ${remote} ${a}:<rama>`);
+        pairs.push({ src: a, dst: b || a });
+      }
+    } else if (!o.tags) {
+      if (!cur) throw fail('fatal: No estás en una rama actualmente.');
+      if (!headId(s)) throw failX('Tu rama aún no tiene commits: no hay nada que subir.', `error: src refspec ${cur} no concuerda con ninguno`, `error: falló el push de algunas referencias a '${url}'`);
+      const up = s.upstream[cur];
+      pairs.push({ src: cur, dst: up && up.startsWith(remote + '/') ? splitUp(up)[1] : cur });
+    }
+    if (o.tags) for (const t of Object.keys(s.refs.tags).sort()) pairs.push({ tag: t });
+    const force = o.f || o.force || o['force-with-lease'];
+    const lines = [], rejected = [], tracked = [];
+    let objs = 0, forced = false;
+    for (const p of pairs) {
+      if (p.del) {
+        if (!repo.heads[p.dst]) { rejected.push('missing'); lines.push(L(`error: no se pudo borrar '${p.dst}': la referencia remota no existe`, 'err')); continue; }
+        delete repo.heads[p.dst];
+        delete s.refs.remotes[`${remote}/${p.dst}`];
+        lines.push(P([' - [eliminado]          ', 'del'], [p.dst, '']));
+        continue;
+      }
+      if (p.tag) {
+        const t = s.refs.tags[p.tag];
+        if (repo.tags[p.tag] && repo.tags[p.tag].target === t.target) continue;
+        objs += copyObjects(s.objects, repo.objects, [t.target]);
+        repo.tags[p.tag] = { ...t };
+        lines.push(refLine('* [nueva etiqueta]', 'add', p.tag, p.tag));
+        continue;
+      }
+      if (p.dst.startsWith('refs/') || !validBranchName(p.dst)) continue;
+      const id = resolve(s, p.src), old = repo.heads[p.dst];
+      if (old === id) {
+        if ((o.u || o['set-upstream']) && s.refs.heads[p.src]) { s.upstream[p.src] = `${remote}/${p.dst}`; tracked.push([p.src, `${remote}/${p.dst}`]); }
+        s.refs.remotes[`${remote}/${p.dst}`] = id;
+        continue;
+      }
+      const known = old && s.objects[old];
+      const ff = !old || (known && isAncestor(s, old, id));
+      if (!ff && !force) {
+        rejected.push(known ? 'non-ff' : 'fetch');
+        lines.push(refLine('! [rechazado]', 'err', p.src, `${p.dst} (${known ? 'non-fast-forward' : 'fetch first'})`));
+        continue;
+      }
+      if (!ff && o['force-with-lease'] && s.refs.remotes[`${remote}/${p.dst}`] !== old) {
+        rejected.push('lease');
+        lines.push(refLine('! [rechazado]', 'err', p.src, `${p.dst} (información obsoleta)`));
+        continue;
+      }
+      objs += copyObjects(s.objects, repo.objects, [id]);
+      repo.heads[p.dst] = id;
+      if (!repo.head || !repo.heads[repo.head]) repo.head = p.dst;
+      s.refs.remotes[`${remote}/${p.dst}`] = id;
+      if (!ff) forced = true;
+      lines.push(!old ? refLine('* [nueva rama]', 'add', p.src, p.dst)
+        : ff ? L(`    ${(short(old) + '..' + short(id)).padEnd(18)} ${p.src.padEnd(10)} -> ${p.dst}`)
+          : refLine(`+ ${short(old)}...${short(id)}`, 'del', p.src, `${p.dst} (forzado)`));
+      if ((o.u || o['set-upstream']) && s.refs.heads[p.src]) { s.upstream[p.src] = `${remote}/${p.dst}`; tracked.push([p.src, `${remote}/${p.dst}`]); }
+    }
+    if (!lines.length) {
+      res.out.push(L('Todo actualizado'));
+      for (const [b, up] of tracked) res.out.push(L(`rama '${b}' configurada para rastrear '${up}'.`));
+      res.explain.push('El remoto ya tenía todos tus commits: no había nada que subir.');
+      return;
+    }
+    if (objs) res.out.push(L(`Enumerando objetos: ${objs}, listo.`, 'dim'), L(`Escribiendo objetos: 100% (${objs}/${objs}), listo.`, 'dim'));
+    res.out.push(L('A ' + url, 'dim'), ...lines);
+    for (const [b, up] of tracked) res.out.push(L(`rama '${b}' configurada para rastrear '${up}'.`));
+    if (rejected.length) {
+      const fetchFirst = rejected.includes('fetch');
+      throw failX(fetchFirst
+        ? 'Rechazado: el remoto tiene commits que tú no tienes (alguien subió antes que tú). Git no te deja machacarlos. Tráelos con git pull, que los fusiona con los tuyos, y vuelve a hacer push.'
+        : rejected.includes('non-ff') ? 'Rechazado: tu rama y la del remoto han divergido, y subir la tuya borraría commits del remoto. Integra primero sus cambios (git pull) y vuelve a intentarlo. --force lo forzaría, pero machacarías el trabajo de otros.'
+          : 'Algunas referencias no se han podido actualizar.',
+        `error: falló el push de algunas referencias a '${url}'`,
+        ...(fetchFirst ? [
+          L('ayuda: Las actualizaciones fueron rechazadas porque el remoto contiene trabajo que', 'dim'),
+          L('ayuda: no tienes localmente. Esto suele deberse a que otro repositorio ha hecho push', 'dim'),
+          L("ayuda: a la misma referencia. Integra primero los cambios remotos (p. ej. 'git pull ...')", 'dim'),
+          L('ayuda: antes de volver a hacer push.', 'dim')]
+          : rejected.includes('non-ff') ? [
+            L('ayuda: Las actualizaciones fueron rechazadas porque la punta de tu rama actual está', 'dim'),
+            L("ayuda: detrás de su contraparte remota. Integra los cambios remotos (p. ej. 'git pull ...')", 'dim'),
+            L('ayuda: antes de volver a hacer push.', 'dim')] : []));
+    }
+    const first = pairs.find(p => p.src);
+    res.explain.push(first
+      ? `push ha copiado tus commits a ${remote} (${url}) y ha movido allí la rama ${first.dst}.${forced ? ' ⚠ Con --force, los commits que solo estaban en el remoto se han quedado fuera de la rama.' : ''} ${remote}/${first.dst} en tu grafo marca dónde está ahora esa rama en el remoto.${tracked.length ? ` Con -u, además, ${tracked[0][0]} queda enlazada con ${tracked[0][1]}: a partir de ahora basta con git push y git pull.` : ''}`
+      : 'Cambios subidos al remoto.');
+  };
+
+  /* ══════════════════════ Un compañero simulado ══════════════════════ */
+  // Aforismos del «Oráculo manual y arte de prudencia» de Baltasar Gracián (1647), de dominio público.
+  const AFORISMOS = [
+    'Lo bueno, si breve, dos veces bueno.',
+    'Hacer, y hacer parecer.',
+    'Pensar anticipado.',
+    'Saber usar de los amigos.',
+    'Saber olvidar: más es dicha que arte.',
+    'Nunca perder el respeto a sí mismo.',
+    'Tener el arte de conversar.',
+    'Todo está ya en su punto, y el ser persona en el mayor.',
+  ];
+  const MATE = { author: 'Alex', email: 'alex@dojo.git', self: true };
+  /** Alex hace un commit en el remoto (en `branch`, o en una rama nueva) sin pasar por tu repositorio. */
+  function teammate(s, { remote, branch, newBranch } = {}) {
+    const name = remote || defaultRemote(s);
+    if (!name) throw failX('Para que un compañero suba algo hace falta un remoto. Añade uno (git remote add origin <url>) y sube tu rama con git push.', 'colega: no hay ningún remoto');
+    const { url, repo } = remoteRepo(s, name);
+    const from = branch || repo.head || Object.keys(repo.heads)[0];
+    if (!from || !repo.heads[from]) throw failX('El remoto aún está vacío: sube primero tu rama con git push -u.', 'colega: el remoto no tiene commits');
+    const target = newBranch ? validBranchName(newBranch) : from;
+    if (newBranch && repo.heads[newBranch]) throw fail(`colega: la rama ${newBranch} ya existe en el remoto`);
+    const parent = repo.heads[from];
+    const tree = { ...repo.objects[parent].tree };
+    const n = repo.mates = (repo.mates || 0) + 1;
+    const line = AFORISMOS[(n - 1) % AFORISMOS.length];
+    const file = 'notas.txt';
+    const content = (tree[file] ? repo.objects[tree[file]].content : '') + line + '\n';
+    const bid = blobId(content);
+    repo.objects[bid] = { type: 'blob', content };
+    tree[file] = bid;
+    const msg = `${n > 1 ? 'Otro' : 'Un'} aforismo de Gracián para notas.txt`;
+    const id = makeCommit(s, tree, [parent], msg, MATE, repo.objects);
+    repo.heads[target] = id;
+    return {
+      out: [P(['👥 Alex', 'branch'], [` ha hecho push a ${name}/${target}: `, ''], [short(id), 'hash'], [` ${msg}`, ''])],
+      explain: `Alex ha subido un commit al remoto (${url})${newBranch ? `, en una rama nueva: ${newBranch}` : ''}. Tu repositorio aún no se ha enterado: ${name}/${target} sigue donde estaba en tu grafo. Para verlo, git fetch; para traerlo a tu rama, git pull.`,
+    };
+  }
+  SHELL.colega = (s, args, res) => {
+    needRepo(s);
+    const r = teammate(s, args[0] === 'rama' ? { newBranch: args[1] || 'idea-de-alex' } : {});
+    res.out.push(...r.out);
+    res.explain.push(r.explain);
+  };
+
   GIT.help = (s, args, res) => {
     const c = args.find(a => !a.startsWith('-'));
     if (c) helpCmd(c, res);
@@ -1642,7 +2352,7 @@
       if (sub === '--version') return GIT.version(s, rest, res);
       if (rest.includes('-h') || rest.includes('--help')) return helpCmd(sub, res);
       if (GIT[sub]) return GIT[sub](s, rest, res);
-      if (DOCS.soon[sub]) throw failX(`${DOCS.soon[sub]} Este comando llegará en la próxima versión de Dojo.git, junto con un remoto simulado.`,
+      if (DOCS.soon[sub]) throw failX(`${DOCS.soon[sub]} Este comando llegará en una próxima versión de Dojo.git.`,
         L(`🚧 git ${sub} todavía no está disponible en el simulador.`, 'warn'));
       const near = closest(sub, GIT_CMDS());
       throw fail(`git: '${sub}' no es un comando de git. Mira 'git help'.`, ...(near ? ['', 'El comando más similar es', '\t' + near] : []));
@@ -1690,20 +2400,24 @@
     if (toks.length === 1) pool = ['git', ...Object.keys(SHELL)];
     else if (toks[0] === 'git' && toks.length === 2) pool = Object.keys(GIT);
     else if (toks[0] === 'git' && toks[1] === 'stash' && toks.length === 3) pool = ['push', 'list', 'pop', 'apply', 'drop', 'show', 'clear'];
+    else if (toks[0] === 'git' && toks[1] === 'remote' && toks.length === 3) pool = ['add', 'remove', 'rename', 'get-url', 'set-url', 'show', '-v'];
     else {
       const sub = toks[0] === 'git' ? toks[1] : toks[0];
-      const refs = [...Object.keys(s.refs.heads), ...Object.keys(s.refs.tags), 'HEAD'];
+      const refs = [...Object.keys(s.refs.heads), ...Object.keys(s.refs.tags), ...Object.keys(s.refs.remotes), 'HEAD'];
       const files = union(s.files, s.index);
-      pool = ['switch', 'merge', 'branch', 'log', 'rebase', 'tag'].includes(sub) ? [...refs, ...files]
-        : ['checkout', 'reset', 'diff', 'show', 'revert'].includes(sub) ? [...refs, ...files] : files;
+      const remoteBranches = Object.keys(s.refs.remotes).map(r => r.slice(r.indexOf('/') + 1));
+      if (['push', 'pull', 'fetch'].includes(sub)) pool = toks.length === 3 ? Object.keys(s.remotes) : [...Object.keys(s.refs.heads), ...remoteBranches, ...Object.keys(s.refs.tags)];
+      else if (['switch', 'checkout'].includes(sub)) pool = [...refs, ...remoteBranches, ...files];
+      else if (['merge', 'branch', 'log', 'rebase', 'tag', 'cherry-pick', 'reset', 'diff', 'show', 'revert'].includes(sub)) pool = [...refs, ...files];
+      else pool = files;
     }
     const m = [...new Set(pool)].filter(x => x.startsWith(last)).sort();
     return { prefix: line.slice(0, line.length - last.length), matches: m };
   }
 
   return {
-    REPO, sha1, blobId, createState, clone, run, script, status, headId, branchName, resolve, tryResolve,
-    treeOf, contents, diffMaps, lineDiff, splitLines, merge3, refsAt, isAncestor, ancestors, mergeBase,
-    fmtDate, fmtShortDate, short, firstLine, complete, MARKER,
+    REPO, sha1, blobId, createState, clone, upgrade, run, script, status, headId, branchName, resolve, tryResolve,
+    treeOf, contents, diffMaps, lineDiff, splitLines, merge3, refsAt, isAncestor, ancestors, mergeBase, aheadBehind,
+    fmtDate, fmtShortDate, short, firstLine, complete, teammate, MARKER,
   };
 });
