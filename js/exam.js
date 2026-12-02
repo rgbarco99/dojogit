@@ -30,6 +30,8 @@
     const r = srv(s), id = r.heads[b], blob = id && r.objects[id].tree[path];
     return blob ? r.objects[blob].content : null;
   };
+  /** Ramas distintas de main que cumplen algo: cuando el nombre da igual, vale cualquiera. */
+  const otherBranch = (s, fn) => Object.keys(s.refs.heads).find(b => b !== 'main' && fn(b));
   const synced = (s, b = 'main') => !!s.refs.heads[b] && srvHead(s, b) === s.refs.heads[b];
 
   /** Repositorio del equipo ya subido al remoto; devuelve el estado de quien lo creó. */
@@ -157,12 +159,11 @@
       id: 'experimento', level: 2, short: false, icon: '🧪',
       title: 'Una prueba sin riesgo',
       story: [
-        'A Lucía se le ha ocurrido maquetar las <i>Coplas</i> de otra manera, pero no lo tiene claro. Te pide que lo pruebes en una rama llamada <code>maquetacion</code>, con al menos un commit que cambie <code>coplas.txt</code>.',
+        'A Lucía se le ha ocurrido maquetar las <i>Coplas</i> de otra manera, pero no lo tiene claro. Te pide que lo pruebes en una rama aparte (llámala, por ejemplo, <code>maquetacion</code>), con al menos un commit que cambie <code>coplas.txt</code>.',
         '<code>main</code> no se puede tocar: el resto del equipo trabaja sobre ella.',
       ],
       goals: [
-        ['Existe la rama <code>maquetacion</code>', s => !!s.refs.heads.maquetacion],
-        ['<code>maquetacion</code> tiene al menos un commit propio que cambia <code>coplas.txt</code>', s => !!s.refs.heads.maquetacion && s.refs.heads.maquetacion !== s.refs.heads.main && reach(s, 'maquetacion').has(s.refs.heads.main) && tree(s, 'maquetacion')['coplas.txt'] !== T.coplas],
+        ['Hay una rama aparte, que no es <code>main</code>, con al menos un commit propio que cambia <code>coplas.txt</code>', s => !!otherBranch(s, b => s.refs.heads[b] !== s.refs.heads.main && reach(s, b).has(s.refs.heads.main) && tree(s, b)['coplas.txt'] !== T.coplas)],
         ['<code>main</code> sigue exactamente donde estaba', s => s.refs.heads.main === find(s, 'Corrige lantejas')],
       ],
       setup: () => repo({ 'quijote.txt': T.quijote, 'coplas.txt': T.coplas }, ['git add .', 'git commit -m "Textos originales"',
@@ -402,10 +403,10 @@
       title: 'Commits en la rama equivocada',
       story: [
         'Has hecho dos commits con un prólogo nuevo… directamente en <code>main</code>. La norma es que todo lo nuevo vaya en su propia rama hasta que Lucía lo revise.',
-        'Por suerte aún no has hecho push. Deja esos dos commits en una rama <code>nuevo-prologo</code> y <code>main</code> como está en el remoto.',
+        'Por suerte aún no has hecho push. Deja esos dos commits en una rama propia (por ejemplo, <code>nuevo-prologo</code>) y <code>main</code> como está en el remoto.',
       ],
       goals: [
-        ['La rama <code>nuevo-prologo</code> tiene el prólogo completo', s => tree(s, 'nuevo-prologo')['prologo.txt'] === PROLOGO && has(s, 'nuevo-prologo', 'Corrige lantejas')],
+        ['Otra rama distinta de <code>main</code> tiene el prólogo completo', s => !!otherBranch(s, b => tree(s, b)['prologo.txt'] === PROLOGO && has(s, b, 'Corrige lantejas'))],
         ['<code>main</code> no contiene el prólogo', s => !!s.refs.heads.main && !('prologo.txt' in tree(s, 'main'))],
         ['<code>main</code> está otra vez donde la del remoto', s => synced(s)],
       ],

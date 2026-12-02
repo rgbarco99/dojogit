@@ -2,7 +2,7 @@
 
 Un dojo para aprender git escribiendo comandos de verdad. Tecleas en una consola como si fuera una terminal y ves en directo qué le pasa a cada archivo y a cada commit.
 
-- **Misiones:** once retos guiados, del primer commit a trabajar en equipo con un remoto. Cada paso se comprueba solo, hay pistas y, al terminar todas, un certificado descargable.
+- **Misiones:** once retos guiados, del primer commit a trabajar en equipo con un remoto. Cada paso se comprueba solo, por el resultado y no por escribir el comando exacto: si llegas por otro camino, los pasos anteriores cuentan como hechos. Hay pistas y, al terminar todas, un certificado descargable.
 - **Examen:** situaciones reales, de menor a mayor dificultad, en una versión corta (10 ejercicios) o completa (20). Cada una cuenta el problema y lo que se espera conseguir, pero no cómo: se comprueba el resultado, así que vale cualquier camino. Las pistas restan puntos y al final hay una nota sobre 10.
 - **Modo libre:** una carpeta con tres textos clásicos y toda la libertad para crear ramas, fusionarlas o romperlo todo.
 - **Las tres áreas:** directorio de trabajo, staging y repositorio, con cada archivo marcado como nuevo, modificado, borrado, sin seguimiento o en conflicto.
@@ -78,7 +78,7 @@ node tests/missions.test.js
 node tests/exam.test.js
 ```
 
-Las del motor comprueban el SHA-1 con vectores de referencia, el hash de los blobs frente a git real, y cada comando: ramas, fast-forward, fusión con conflicto, `reset`, `reflog`, `stash`, `blame`... Las de misiones resuelven cada misión con su solución y verifican que todos los pasos se marcan. Las del examen comprueban que ningún ejercicio empieza resuelto, que su solución lo resuelve y que los atajos tramposos (un `commit -a` de más, un `push --force`, un merge donde se pedía historia lineal...) no cuentan.
+Las del motor comprueban el SHA-1 con vectores de referencia, el hash de los blobs frente a git real, y cada comando: ramas, fast-forward, fusión con conflicto, `reset`, `reflog`, `stash`, `blame`... Las de misiones resuelven cada misión con su solución y también por caminos alternativos (otros nombres de rama, otros mensajes, saltarse un paso de «mira con…», equivocarse y corregir), y verifican que todos los pasos se marcan. Las del examen comprueban que ningún ejercicio empieza resuelto, que su solución lo resuelve y que los atajos tramposos (un `commit -a` de más, un `push --force`, un merge donde se pedía historia lineal...) no cuentan.
 
 ## Publicar una versión nueva
 

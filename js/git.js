@@ -862,6 +862,14 @@
   GIT.commit = (s, args, res) => {
     needRepo(s);
     const o = parseOpts(args, ['a', 'all', 'amend', 'allow-empty', 'no-edit', 'q', 'quiet', 'v'], ['m', 'message'], 'commit');
+    // commit -a también marca como resueltos los conflictos de archivos seguidos, como en git real.
+    if ((o.a || o.all) && s.merge && s.merge.conflicts.length) {
+      for (const p of s.merge.conflicts) {
+        if (p in s.files) s.index[p] = putBlob(s, s.files[p]); else delete s.index[p];
+        if (p in s.files && MARKER.test(s.files[p])) res.out.push(L(`aviso: ${p} todavía tiene marcadores de conflicto (<<<<<<<, =======, >>>>>>>)`, 'warn'));
+      }
+      s.merge.conflicts = [];
+    }
     if (s.merge && s.merge.conflicts.length) noMergeInProgress(s, 'Hacer un commit');
     if (s.merge && (s.merge.kind === 'rebase' || (s.merge.kind === 'cherry-pick' && s.merge.todo.length))) {
       const k = s.merge.kind;
@@ -2340,7 +2348,12 @@
     let redir = null;
     if (redirAt >= 0) {
       const file = toks[redirAt + 1];
-      if (typeof file !== 'string') throw fail('bash: error sintáctico cerca del elemento inesperado `newline\'');
+      if (typeof file !== 'string') {
+        const hole = toks.find(t => typeof t === 'string' && t.startsWith('<'));
+        if (hole) throw failX(`Los < > de la guía marcan un hueco que tienes que rellenar: escribe solo el valor, sin los símbolos${hole.length > 1 ? ` (${hole.slice(1)}, no <${hole.slice(1)}>)` : ''}. En una terminal, < y > sirven para redirigir, por eso bash protesta.`,
+          'bash: error sintáctico cerca del elemento inesperado `newline\'');
+        throw fail('bash: error sintáctico cerca del elemento inesperado `newline\'');
+      }
       redir = { op: toks[redirAt].op, file };
       toks = toks.slice(0, redirAt);
     }

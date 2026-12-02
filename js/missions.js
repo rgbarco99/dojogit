@@ -12,6 +12,7 @@
   const commits = s => Object.values(s.objects).filter(o => o.type === 'commit');
   const reach = (s, id) => (id ? G.ancestors(s, id) : new Set());
   const headMsg = s => (G.headId(s) ? s.objects[G.headId(s)].message : '');
+  const merged = s => !!G.headId(s) && s.objects[G.headId(s)].parents.length === 2;
   const findCommit = (s, msg) => Object.keys(s.objects).find(k => s.objects[k].type === 'commit' && s.objects[k].message === msg);
 
   const base = files => G.createState(files);
@@ -21,6 +22,14 @@
   const URL_MIO = 'https://git.dojo/estudiante/quijote.git';
   const URL_EQUIPO = 'https://git.dojo/equipo/clasicos.git';
   const serverHead = (s, url) => (s.server[url] ? s.server[url].heads.main || null : null);
+  const remoteFor = (s, url) => Object.keys(s.remotes).find(n => s.remotes[n] === url);
+  /** Una rama distinta de main con algún archivo que main no tiene (el nombre lo eliges tú). */
+  const sideBranch = s => Object.keys(s.refs.heads).find(b => {
+    if (b === 'main' || s.refs.heads[b] === s.refs.heads.main) return false;
+    const main = G.treeOf(s, s.refs.heads.main);
+    return Object.keys(G.treeOf(s, s.refs.heads[b])).some(p => !(p in main));
+  });
+  const newFileOf = (s, b) => { const main = G.treeOf(s, s.refs.heads.main); return Object.keys(G.treeOf(s, s.refs.heads[b])).filter(p => !(p in main)); };
 
   const missions = [
     {
@@ -36,8 +45,8 @@
       setup: () => base({ 'quijote.txt': T.quijote }),
       steps: [
         { text: 'Crea el repositorio con <code>git init</code>', check: s => s.initialized },
-        { text: 'Mira el estado con <code>git status</code>: verás quijote.txt «sin seguimiento»', check: (s, c) => ran(c, /^git status/) },
-        { text: 'Pásalo a staging con <code>git add quijote.txt</code> y vuelve a mirar el estado', check: (s, c) => 'quijote.txt' in s.index && ran(c, /^git (status|add)/) },
+        { text: 'Mira el estado con <code>git status</code>: verás quijote.txt «sin seguimiento»', look: true, check: (s, c) => ran(c, /^git status/) },
+        { text: 'Pásalo a staging con <code>git add quijote.txt</code> y vuelve a mirar el estado', look: true, check: (s, c) => 'quijote.txt' in s.index && ran(c, /^git (status|add)/) },
         { text: 'Haz la foto: <code>git commit -m "Primer capítulo"</code>', check: s => 'quijote.txt' in headTree(s) },
       ],
       hints: [
@@ -60,8 +69,8 @@
       setup: () => repo({ 'quijote.txt': T.quijote }, ['git add .', 'git commit -m "Primer capítulo"']),
       steps: [
         { text: 'Abre el archivo con <code>edit quijote.txt</code> y cambia «lantejas» por «lentejas»', check: s => /lentejas/.test(s.files['quijote.txt'] || '') || /lentejas/.test(headTree(s)['quijote.txt'] || '') },
-        { text: 'Mira el cambio con <code>git diff</code>', check: (s, c) => ran(c, /^git diff(?!.*--(staged|cached))/) },
-        { text: 'Pásalo a staging y compáralo con <code>git diff --staged</code>', check: (s, c) => ran(c, /^git diff.*--(staged|cached)/) && G.status(s).staged.length > 0 },
+        { text: 'Mira el cambio con <code>git diff</code>', look: true, check: (s, c) => ran(c, /^git diff(?!.*--(staged|cached))/) },
+        { text: 'Pásalo a staging y compáralo con <code>git diff --staged</code>', look: true, check: (s, c) => ran(c, /^git diff.*--(staged|cached)/) && G.status(s).staged.length > 0 },
         { text: 'Guárdalo con un commit', check: s => /lentejas/.test(headTree(s)['quijote.txt'] || '') },
       ],
       hints: [
@@ -91,7 +100,7 @@
         return G.script(s, ['git add borrador.txt']);
       },
       steps: [
-        { text: 'Mira el estado con <code>git status</code>: hay dos problemas', check: (s, c) => ran(c, /^git status/) },
+        { text: 'Mira el estado con <code>git status</code>: hay dos problemas', look: true, check: (s, c) => ran(c, /^git status/) },
         { text: 'Saca borrador.txt de staging, sin borrarlo: <code>git restore --staged borrador.txt</code>', check: s => !('borrador.txt' in s.index) && 'borrador.txt' in s.files },
         { text: 'Recupera quijote.txt: <code>git restore quijote.txt</code>', check: s => s.files['quijote.txt'] === headTree(s)['quijote.txt'] && !('borrador.txt' in s.index) },
       ],
@@ -115,10 +124,10 @@
       ],
       setup: () => repo({ 'quijote.txt': T.quijote }, ['git add .', 'git commit -m "Capítulo I"', s => { s.files['coplas.txt'] = T.coplas; }, 'git add coplas.txt', 'git commit -m "Añade las Coplas de Manrique"']),
       steps: [
-        { text: 'Crea una rama: <code>git branch capitulo-2</code>', check: s => !!s.refs.heads['capitulo-2'] },
-        { text: 'Cámbiate a ella: <code>git switch capitulo-2</code>', check: s => G.branchName(s) === 'capitulo-2' },
-        { text: 'Crea <code>capitulo2.txt</code> (con <code>edit</code> o <code>echo "..." > capitulo2.txt</code>), añádelo y haz un commit', check: s => { const c = s.refs.heads['capitulo-2']; return !!c && c !== s.refs.heads.main && 'capitulo2.txt' in G.treeOf(s, c); } },
-        { text: 'Vuelve a main con <code>git switch main</code> y comprueba con <code>ls</code> que capitulo2.txt no está', check: s => G.branchName(s) === 'main' && !('capitulo2.txt' in s.files) },
+        { text: 'Crea una rama: <code>git branch capitulo-2</code> (el nombre lo eliges tú)', check: s => Object.keys(s.refs.heads).some(b => b !== 'main') },
+        { text: 'Cámbiate a ella: <code>git switch capitulo-2</code>', check: s => !!G.branchName(s) && G.branchName(s) !== 'main' },
+        { text: 'Crea un archivo nuevo, por ejemplo <code>capitulo2.txt</code> (con <code>edit</code> o <code>echo "..." > capitulo2.txt</code>), añádelo y haz un commit', check: s => !!sideBranch(s) },
+        { text: 'Vuelve a main con <code>git switch main</code> y comprueba con <code>ls</code> que el archivo nuevo no está', check: s => { const b = sideBranch(s); return !!b && G.branchName(s) === 'main' && newFileOf(s, b).every(p => !(p in s.files)); } },
       ],
       hints: [
         'Mira el grafo después de cada paso: verás moverse la etiqueta HEAD.',
@@ -144,7 +153,7 @@
         'git switch main',
       ]),
       steps: [
-        { text: 'Mira todas las ramas: <code>git log --oneline --all</code> (o fíjate en el grafo)', check: (s, c) => ran(c, /^git (log.*--all|branch)/) },
+        { text: 'Mira todas las ramas: <code>git log --oneline --all</code> (o fíjate en el grafo)', look: true, check: (s, c) => ran(c, /^git (log.*--all|branch)/) },
         { text: 'Trae erratas: <code>git merge erratas</code> (será un fast-forward)', check: s => reach(s, s.refs.heads.main).has(s.refs.heads.erratas) },
         { text: 'Trae coplas: <code>git merge coplas</code> (ahora sí hará falta un commit de fusión)', check: s => reach(s, s.refs.heads.main).has(s.refs.heads.coplas) && !s.merge },
       ],
@@ -171,10 +180,10 @@
         'git switch main', s => { s.files['quijote.txt'] = T.quijote.replace('lantejas los viernes', 'lantejas (sic) los viernes'); }, 'git commit -am "Respeta el original: (sic)"',
       ]),
       steps: [
-        { text: 'Intenta fusionar: <code>git merge moderniza</code>', check: s => !!s.merge || (G.headId(s) && s.objects[G.headId(s)].parents.length === 2) },
-        { text: 'Abre <code>edit quijote.txt</code>, deja la versión que prefieras y borra las líneas <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code>, <code>=======</code> y <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code>', check: s => !G.MARKER.test(s.files['quijote.txt'] || '') },
-        { text: 'Márcalo como resuelto: <code>git add quijote.txt</code>', check: s => !s.merge || s.merge.conflicts.length === 0 },
-        { text: 'Termina la fusión con <code>git commit</code> (el mensaje ya está preparado)', check: s => !s.merge && s.objects[G.headId(s)].parents.length === 2 },
+        { text: 'Intenta fusionar: <code>git merge moderniza</code>', check: s => !!s.merge || merged(s) },
+        { text: 'Abre <code>edit quijote.txt</code>, deja la versión que prefieras y borra las líneas <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code>, <code>=======</code> y <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code>', check: s => (!!s.merge || merged(s)) && !G.MARKER.test(s.files['quijote.txt'] || '') },
+        { text: 'Márcalo como resuelto: <code>git add quijote.txt</code>', check: s => (!!s.merge && s.merge.conflicts.length === 0) || merged(s) },
+        { text: 'Termina la fusión con <code>git commit</code> (el mensaje ya está preparado)', check: s => !s.merge && merged(s) },
       ],
       hints: [
         'Entre <<<<<<< HEAD y ======= está tu versión (main). Entre ======= y >>>>>>> moderniza, la de la otra rama.',
@@ -201,14 +210,14 @@
         'git reset --hard HEAD~1',
       ]),
       steps: [
-        { text: 'Busca el commit perdido: <code>git reflog</code>', check: (s, c) => ran(c, /^git reflog/) },
-        { text: 'Recupéralo: <code>git reset --hard &lt;hash&gt;</code> (o <code>HEAD@{1}</code>)', check: s => reach(s, G.headId(s)).has(findCommit(s, 'Añade las Coplas de Manrique')) },
+        { text: 'Busca el commit perdido: <code>git reflog</code>', look: true, check: (s, c) => ran(c, /^git reflog/) },
+        { text: 'Recupéralo: <code>git reset --hard &lt;hash&gt;</code>, con el hash de «Añade las Coplas de Manrique» que ves en el reflog', check: s => reach(s, G.headId(s)).has(findCommit(s, 'Añade las Coplas de Manrique')) },
         { text: 'Ahora deshaz ese último commit conservando sus cambios: <code>git reset --soft HEAD~1</code>', check: s => headMsg(s) === 'Firma de Calderón' && G.status(s).staged.some(x => x.p === 'coplas.txt') },
-        { text: 'Vuelve a confirmarlo con otro mensaje y fíjate en que el hash es distinto', check: s => 'coplas.txt' in headTree(s) && headMsg(s) !== 'Añade las Coplas de Manrique' },
+        { text: 'Vuelve a confirmarlo (con el mensaje que quieras) y fíjate en que el hash es distinto', check: s => 'coplas.txt' in headTree(s) && G.headId(s) !== findCommit(s, 'Añade las Coplas de Manrique') && reach(s, G.headId(s)).has(findCommit(s, 'Firma de Calderón')) },
       ],
       hints: [
         'En el grafo, el commit perdido sale atenuado: existe, pero ninguna rama llega a él.',
-        'Copia el hash de la línea «commit: Añade las Coplas de Manrique» del reflog. Bastan los 7 primeros caracteres.',
+        'Copia el hash de la línea «commit: Añade las Coplas de Manrique» del reflog, no el de la primera línea (ese es donde estás ahora). Bastan los 7 primeros caracteres, sin los < >.',
         'Tras reset --soft, git status muestra coplas.txt en verde: los cambios siguen en staging.',
       ],
       solution: ['git reflog', 'git reset --hard HEAD@{1}', 'git reset --soft HEAD~1', 'git commit -m "Coplas de Jorge Manrique"'],
@@ -231,9 +240,9 @@
         'git switch main',
       ]),
       steps: [
-        { text: 'Mira los commits de la otra rama: <code>git log --oneline borrador</code>', check: (s, c) => ran(c, /^git log.*(borrador|--all)/) },
-        { text: 'Copia en main solo la corrección: <code>git cherry-pick &lt;hash&gt;</code>', check: s => G.branchName(s) === 'main' && headMsg(s) === 'Corrige lantejas → lentejas' && G.headId(s) !== findCommit(s, 'Corrige lantejas → lentejas') && !('coplas.txt' in headTree(s)) },
-        { text: 'Compara: <code>git log --oneline --all</code>. El mismo cambio aparece dos veces, con dos hashes', check: (s, c) => ran(c, /^git log.*--all/) },
+        { text: 'Mira los commits de la otra rama: <code>git log --oneline borrador</code>', look: true, check: (s, c) => ran(c, /^git log.*(borrador|--all)/) },
+        { text: 'Copia en main solo la corrección: <code>git cherry-pick &lt;hash&gt;</code>', check: s => { const t = G.contents(s, G.treeOf(s, s.refs.heads.main)); return /lentejas/.test(t['quijote.txt'] || '') && !('coplas.txt' in t) && !reach(s, s.refs.heads.main).has(findCommit(s, 'Corrige lantejas → lentejas')); } },
+        { text: 'Compara: <code>git log --oneline --all</code>. El mismo cambio aparece dos veces, con dos hashes', look: true, check: (s, c) => ran(c, /^git log.*--all/) },
       ],
       hints: [
         'El commit que buscas se llama «Corrige lantejas → lentejas». Copia su hash: bastan los 7 primeros caracteres.',
@@ -288,10 +297,10 @@
         return s;
       },
       steps: [
-        { text: `Añade el remoto con el nombre origin: <code>git remote add origin ${URL_MIO}</code>`, check: s => s.remotes.origin === URL_MIO },
-        { text: 'Sube main y enlázala con el remoto: <code>git push -u origin main</code>', check: s => !!serverHead(s, URL_MIO) && s.upstream.main === 'origin/main' },
+        { text: `Añade el remoto con el nombre origin: <code>git remote add origin ${URL_MIO}</code>`, check: s => !!remoteFor(s, URL_MIO) },
+        { text: 'Sube main y enlázala con el remoto: <code>git push -u origin main</code>', check: s => !!serverHead(s, URL_MIO) && s.upstream.main === `${remoteFor(s, URL_MIO)}/main` },
         { text: 'Haz un cambio, confírmalo y súbelo con un simple <code>git push</code>', check: s => serverHead(s, URL_MIO) === s.refs.heads.main && reach(s, s.refs.heads.main).size >= 3 },
-        { text: 'Comprueba con <code>git status</code> que tu rama está al día con origin/main', check: (s, c) => ran(c, /^git status/) && serverHead(s, URL_MIO) === s.refs.heads.main },
+        { text: 'Comprueba con <code>git status</code> que tu rama está al día con origin/main', look: true, check: (s, c) => ran(c, /^git status/) && serverHead(s, URL_MIO) === s.refs.heads.main && reach(s, s.refs.heads.main).size >= 3 },
       ],
       hints: [
         'origin es solo el nombre corto que, por convenio, se da al remoto principal.',
@@ -321,9 +330,9 @@
         { text: `Clona el repositorio: <code>git clone ${URL_EQUIPO}</code>`, check: s => s.remotes.origin === URL_EQUIPO && !!G.headId(s) },
         { text: 'Haz tu aportación: cambia algún texto y haz un commit', check: s => !!s.refs.remotes['origin/main'] && G.aheadBehind(s, s.refs.heads.main, s.refs.remotes['origin/main']).ahead > 0 },
         { text: 'Mientras tanto, Alex sube otro cambio: escribe <code>colega</code>', check: s => (s.server[URL_EQUIPO].mates || 0) > 1 },
-        { text: 'Intenta subir lo tuyo con <code>git push</code>: verás que lo rechaza', check: (s, c) => ran(c, /^git push/) || reach(s, s.refs.heads.main).has(serverHead(s, URL_EQUIPO)) },
-        { text: 'Trae e integra lo de Alex: <code>git pull</code>', check: s => reach(s, s.refs.heads.main).has(serverHead(s, URL_EQUIPO)) || serverHead(s, URL_EQUIPO) === s.refs.heads.main },
-        { text: 'Ahora sí: <code>git push</code>', check: s => serverHead(s, URL_EQUIPO) === s.refs.heads.main && !s.merge },
+        { text: 'Intenta subir lo tuyo con <code>git push</code>: verás que lo rechaza', look: true, check: (s, c) => ran(c, /^git push/) },
+        { text: 'Trae e integra lo de Alex: <code>git pull</code>', check: s => (s.server[URL_EQUIPO].mates || 0) > 1 && reach(s, s.refs.heads.main).has(serverHead(s, URL_EQUIPO)) },
+        { text: 'Ahora sí: <code>git push</code>', check: s => (s.server[URL_EQUIPO].mates || 0) > 1 && serverHead(s, URL_EQUIPO) === s.refs.heads.main && !s.merge },
       ],
       hints: [
         'Después del clone, tu main ya está enlazada con origin/main: no hace falta -u.',
@@ -335,15 +344,22 @@
     },
   ];
 
-  /** Marca los pasos completados, en orden: un paso solo cuenta si el anterior ya está hecho. */
+  /**
+   * Marca los pasos completados. Van en orden, pero sin atascarse: si se cumple un paso posterior que
+   * comprueba el estado del repositorio (no uno de «mira con...», marcados con look), los anteriores
+   * cuentan como hechos, porque has llegado al mismo sitio por otro camino.
+   */
   function evaluate(m, s, ctx, done) {
-    const out = done.slice();
+    const out = m.steps.map((_, i) => !!done[i]);
+    const pass = i => { try { return !!m.steps[i].check(s, ctx); } catch { return false; } };
+    for (let i = m.steps.length - 1; i > 0; i--) {
+      if (out[i]) break;
+      if (!m.steps[i].look && out.slice(0, i).includes(false) && pass(i)) { out.fill(true, 0, i + 1); break; }
+    }
     for (let i = 0; i < m.steps.length; i++) {
       if (out[i]) continue;
       if (i > 0 && !out[i - 1]) break;
-      let ok = false;
-      try { ok = !!m.steps[i].check(s, ctx); } catch { ok = false; }
-      if (!ok) break;
+      if (!pass(i)) break;
       out[i] = true;
     }
     return out;
