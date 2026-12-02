@@ -1,12 +1,12 @@
 /* Dojo.git — interfaz: consola, áreas, grafo, inspector, misiones, editor y certificado. */
 (() => {
   'use strict';
-  const G = window.GitSim, M = window.GitMissions, T = window.GitTexts, D = window.GitDocs, GR = window.GitGraph;
+  const G = window.GitSim, M = window.GitMissions, X = window.GitExam, T = window.GitTexts, D = window.GitDocs, GR = window.GitGraph;
   const $ = id => document.getElementById(id);
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   /* ══════════════ Persistencia (solo localStorage) ══════════════ */
-  const KEY = { mode: 'dojogit-mode', free: 'dojogit-free', prog: 'dojogit-progress', explain: 'dojogit-explain', hist: 'dojogit-history', name: 'dojogit-name' };
+  const KEY = { mode: 'dojogit-mode', free: 'dojogit-free', prog: 'dojogit-progress', explain: 'dojogit-explain', hist: 'dojogit-history', name: 'dojogit-name', exam: 'dojogit-exam', best: 'dojogit-exam-best' };
   const load = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
   const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin espacio o bloqueado */ } };
   const validState = s => !!(s && s.v === 1 && s.objects && s.refs && s.files && G.upgrade(s));
@@ -14,11 +14,16 @@
   const freshFree = () => G.createState({ 'quijote.txt': T.quijote, 'vida-es-sueno.txt': T.vida, 'coplas.txt': T.coplas });
   const newProgress = () => ({ done: [], current: M.missions[0].id, state: null, steps: [], history: [], hint: -1 });
 
-  let mode = load(KEY.mode, 'missions') === 'free' ? 'free' : 'missions';
+  const MODES = ['missions', 'exam', 'free'];
+  let mode = MODES.includes(load(KEY.mode, 'missions')) ? load(KEY.mode, 'missions') : 'missions';
   let free = load(KEY.free, null);
   if (!validState(free)) free = freshFree();
   let prog = load(KEY.prog, null);
   if (!prog || !Array.isArray(prog.done)) prog = newProgress();
+  // Examen: null hasta que eliges duración; luego { ids, idx, results, state, hints, t0, phase: run|solved|skipped|done }
+  let exam = load(KEY.exam, null);
+  if (exam && (!Array.isArray(exam.ids) || (exam.phase !== 'done' && !validState(exam.state)))) exam = null;
+  const blank = G.createState({});
 
   const ui = {
     selected: null, compare: null, view: 'changes', file: null, cmdDiff: null, fresh: null,
@@ -26,12 +31,15 @@
   };
 
   const mission = () => M.missions.find(m => m.id === prog.current) || M.missions[0];
-  const S = () => (mode === 'free' ? free : prog.state);
+  const S = () => (mode === 'free' ? free : mode === 'exam' ? (exam && exam.phase !== 'done' ? exam.state : blank) : prog.state);
+  const explaining = () => ui.explain && mode !== 'exam';
+  const exercise = () => (exam ? X.exercises.find(e => e.id === exam.ids[exam.idx]) : null);
   const allDone = () => M.missions.every(m => prog.done.includes(m.id));
 
   function persist() {
     if (mode === 'free') store(KEY.free, free);
     store(KEY.prog, prog);
+    store(KEY.exam, exam);
   }
 
   function startMission(id) {
@@ -86,6 +94,11 @@
     div.className = 'welcome';
     if (mode === 'free') {
       div.innerHTML = '<b>Modo libre.</b> En la carpeta tienes <b>quijote.txt</b>, <b>vida-es-sueno.txt</b> y <b>coplas.txt</b>, pero aún no hay repositorio: empieza con <b>git init</b>. Escribe <b>help</b> para ver todos los comandos y usa <b>Tab</b> para autocompletar.';
+    } else if (mode === 'exam') {
+      const e = exercise();
+      div.innerHTML = !exam ? '<b>Modo examen.</b> Elige arriba cuántos ejercicios quieres hacer.'
+        : exam.phase === 'done' ? '<b>Examen terminado.</b> Tienes el resultado arriba.'
+          : `<b>${e.icon} Ejercicio ${exam.idx + 1}: ${esc(e.title)}.</b> Lee la situación y resuélvela como prefieras. Si te atascas, escribe <b>pista</b> (resta un punto).`;
     } else {
       const m = mission();
       div.innerHTML = `<b>${m.icon} Misión ${M.missions.indexOf(m) + 1}: ${esc(m.title)}.</b> Sigue los pasos de arriba. Si te atascas, escribe <b>pista</b>.`;
@@ -115,6 +128,7 @@
     }
     if (word === 'pista' || word === 'hint') {
       if (mode === 'missions') showHint();
+      else if (mode === 'exam') examHint();
       else say('Las pistas son para las misiones. En el modo libre tienes sugerencias encima de la consola.');
       return scrollEnd();
     }
@@ -123,7 +137,7 @@
     const r = G.run(s, cmd);
     if (r.actions.some(a => a.type === 'clear')) out.innerHTML = '';
     r.out.forEach(printLine);
-    if (ui.explain) r.explain.forEach(explain);
+    if (explaining()) r.explain.forEach(explain);
     ui.cmdDiff = null;
     for (const a of r.actions) {
       if (a.type === 'select') { ui.selected = a.id; ui.compare = null; }
@@ -159,6 +173,11 @@
         prog.done.push(m.id);
         toast(allDone() ? '🎓 ¡Todas las misiones completadas! Ya puedes descargar tu certificado.' : '🎉 ¡Misión completada!');
       }
+    }
+    if (mode === 'exam' && exam && exam.phase === 'run' && X.solved(exercise(), s)) {
+      const r = exam.results[exercise().id] = { status: 'solved', hints: exam.hints, ms: Date.now() - exam.t0 };
+      exam.phase = 'solved';
+      toast(`✅ ¡Resuelto! +${X.points(r)} puntos`);
     }
     persist();
     renderAll();
@@ -436,6 +455,145 @@
     scrollEnd();
   }
 
+  /* ══════════════ Examen ══════════════ */
+  const stars = n => `<span class="x-stars" title="Dificultad ${n} de 5">${'★'.repeat(n)}<span class="off">${'★'.repeat(5 - n)}</span></span>`;
+  const clock = ms => { const t = Math.round(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+  const fmtMark = n => n.toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const resetView = () => Object.assign(ui, { selected: null, compare: null, view: 'changes', file: null, cmdDiff: null, fresh: null, flashes: new Set(), examCheck: false });
+
+  function startExam(size) {
+    exam = { size, ids: X.pick(size), idx: 0, results: {}, started: Date.now() };
+    loadExercise();
+  }
+  function loadExercise() {
+    exam.state = exercise().setup();
+    Object.assign(exam, { hints: 0, t0: Date.now(), phase: 'run' });
+    resetView();
+    persist();
+    welcome();
+    renderAll();
+    focusInput();
+  }
+  function restartExercise() {
+    exam.state = exercise().setup();
+    resetView();
+    say('# Ejercicio reiniciado: todo vuelve a como estaba al empezar (las pistas ya vistas siguen contando).');
+  }
+  function examHint() {
+    if (!exam || exam.phase !== 'run') return say('Ahora mismo no hay ningún ejercicio en marcha.');
+    const e = exercise();
+    if (exam.hints >= e.hints.length) say('💡 Ya has visto todas las pistas: ' + e.hints[e.hints.length - 1], 'warn');
+    else {
+      exam.hints++;
+      say(`💡 Pista ${exam.hints} (−1 punto): ${e.hints[exam.hints - 1]}`, 'warn');
+    }
+    persist();
+    renderExam();
+    scrollEnd();
+  }
+  function skipExercise() {
+    if (!confirm('¿Saltar este ejercicio? Valdrá 0 puntos y verás una forma de resolverlo.')) return;
+    exam.results[exercise().id] = { status: 'skipped', hints: exam.hints, ms: Date.now() - exam.t0 };
+    exam.phase = 'skipped';
+    persist();
+    renderAll();
+  }
+  function nextExercise() {
+    if (exam.idx + 1 < exam.ids.length) { exam.idx++; return loadExercise(); }
+    finishExam();
+  }
+  function finishExam() {
+    exam.phase = 'done';
+    exam.finished = Date.now();
+    delete exam.state;
+    const g = X.grade(exam.ids, exam.results), best = load(KEY.best, {});
+    if (!best[exam.ids.length] || g.mark > best[exam.ids.length]) { best[exam.ids.length] = g.mark; store(KEY.best, best); }
+    resetView();
+    persist();
+    welcome();
+    renderAll();
+  }
+
+  function renderExam() {
+    const el = $('exam');
+    el.hidden = mode !== 'exam';
+    if (mode !== 'exam') { el.innerHTML = ''; return; }
+    const full = X.exercises.length, short = X.pick(0).length, best = load(KEY.best, {});
+    const startBtns = `
+      <button class="btn btn-primary" data-start="${short}">Examen corto · ${short} ejercicios</button>
+      <button class="btn btn-ghost" data-start="${full}">Examen completo · ${full} ejercicios</button>`;
+
+    if (!exam) {
+      el.innerHTML = `
+        <div class="m-title"><span class="m-icon">📝</span><div><p class="m-kicker">Pon a prueba lo aprendido</p><h2>Examen</h2></div></div>
+        <div class="m-intro">
+          <p>Situaciones reales del día a día con git, de menor a mayor dificultad. Cada ejercicio te cuenta el problema y lo que se espera conseguir. <b>Cómo resolverlo es cosa tuya.</b></p>
+          <ul class="x-rules">
+            <li>Se comprueba el resultado, no los comandos: cualquier camino válido cuenta.</li>
+            <li>Cada ejercicio vale ${X.MAX} puntos. Cada pista resta uno; la tercera casi te da la solución.</li>
+            <li>Puedes reiniciar un ejercicio sin penalización, o saltarlo (0 puntos).</li>
+            <li>No hay explicaciones 💡: solo lo que te diría un git de verdad.</li>
+          </ul>
+        </div>
+        ${best[short] != null || best[full] != null ? `<p class="panel-note">Tu mejor nota: ${[[short, 'corto'], [full, 'completo']].filter(([n]) => best[n] != null).map(([n, l]) => `<b>${fmtMark(best[n])}</b> en el ${l}`).join(' · ')}</p>` : ''}
+        <div class="m-actions">${startBtns}</div>`;
+    } else if (exam.phase === 'done') {
+      const g = X.grade(exam.ids, exam.results);
+      const res = exam.ids.map(id => exam.results[id]);
+      const solvedN = res.filter(r => r && r.status === 'solved').length, hintsN = res.reduce((n, r) => n + (r ? r.hints : 0), 0);
+      const verdict = g.mark >= 9 ? '🏆 Sobresaliente: git no tiene secretos para ti.' : g.mark >= 7 ? '🎉 Notable: te desenvuelves con soltura.'
+        : g.mark >= 5 ? '👍 Aprobado. Repasa los ejercicios que se te resistieron.' : '💪 Aún no. Las misiones te ayudarán a coger práctica; luego, vuelve a intentarlo.';
+      el.innerHTML = `
+        <div class="m-title"><span class="m-icon">🏁</span><div><p class="m-kicker">Examen ${exam.ids.length === full ? 'completo' : 'corto'} terminado</p><h2>Tu resultado</h2></div></div>
+        <div class="x-mark"><b>${fmtMark(g.mark)}</b><span>/ 10</span><p>${verdict}</p></div>
+        <p class="panel-note">${g.total} de ${g.max} puntos · ${solvedN} de ${exam.ids.length} resueltos · ${hintsN} ${hintsN === 1 ? 'pista' : 'pistas'} · ${clock(exam.finished - exam.started)} en total</p>
+        <ol class="x-results">${exam.ids.map((id, i) => {
+          const e = X.exercises.find(x => x.id === id), r = exam.results[id];
+          const st = !r ? ['pending', 'sin hacer'] : r.status === 'skipped' ? ['skipped', 'saltado'] : ['solved', `${X.points(r)} pts${r.hints ? ` · ${r.hints} ${r.hints === 1 ? 'pista' : 'pistas'}` : ''}`];
+          return `<li class="${st[0]}"><span class="x-n">${i + 1}</span><span class="x-t">${e.icon} ${esc(e.title)} ${stars(e.level)}</span><span class="x-s">${st[1]}${r ? ` · ${clock(r.ms)}` : ''}</span></li>`;
+        }).join('')}</ol>
+        <div class="m-actions">${startBtns}</div>`;
+    } else {
+      const e = exercise(), s = exam.state, phase = exam.phase;
+      const pts = exam.ids.reduce((a, id) => a + X.points(exam.results[id]), 0);
+      const dots = exam.ids.map((id, i) => {
+        const r = exam.results[id], cls = i === exam.idx ? ' cur' : r ? (r.status === 'solved' ? ' done' : ' skip') : '';
+        return `<span class="m-dot x-dot${cls}" title="${i + 1}. ${esc(X.exercises.find(x => x.id === id).title)}">${r && i !== exam.idx ? (r.status === 'solved' ? '✓' : '–') : i + 1}</span>`;
+      }).join('');
+      const checks = X.check(e, s);
+      const goals = checks.map(c => `<li class="${ui.examCheck || phase === 'solved' ? (c.ok ? 'ok' : 'ko') : ''}">${c.text}</li>`).join('');
+      const hints = e.hints.slice(0, exam.hints).map((h, i) => `<p class="m-hint">💡 <b>Pista ${i + 1}.</b> ${esc(h)}</p>`).join('');
+      const last = exam.idx + 1 >= exam.ids.length;
+      const nextBtn = `<button class="btn btn-primary" id="x-next">${last ? 'Ver el resultado 🏁' : 'Siguiente ejercicio →'}</button>`;
+      const r = exam.results[e.id];
+      el.innerHTML = `
+        <div class="m-track">${dots}<span class="spacer"></span><span class="x-score" title="Puntos acumulados">⭐ ${pts} pts</span></div>
+        <div class="m-title"><span class="m-icon">${e.icon}</span>
+          <div><p class="m-kicker">Ejercicio ${exam.idx + 1} de ${exam.ids.length} · ${stars(e.level)}</p><h2>${esc(e.title)}</h2></div></div>
+        <div class="m-intro">${e.story.map(p => `<p>${p}</p>`).join('')}</div>
+        <div class="x-goals"><p class="x-goals-h">Lo que se espera${ui.examCheck && phase === 'run' ? ` <small>${checks.filter(c => c.ok).length} de ${checks.length} cumplidos</small>` : ''}</p><ul>${goals}</ul></div>
+        ${phase === 'run' ? hints : ''}
+        ${phase === 'solved' ? `<div class="m-done"><h4>✅ ¡Resuelto! +${X.points(r)} puntos</h4><p>${e.lesson}</p>${nextBtn}</div>`
+          : phase === 'skipped' ? `<div class="m-done x-skipped"><h4>⏭ Saltado</h4><p><b>Una forma de hacerlo:</b> <span class="x-sol">${esc(e.hints[e.hints.length - 1])}</span></p><p>${e.lesson}</p>${nextBtn}</div>`
+            : `<div class="m-actions">
+                <button class="btn btn-ghost" id="x-hint" ${exam.hints >= e.hints.length ? 'disabled' : ''}>💡 Pista <small>(−1)</small></button>
+                <button class="btn btn-ghost" id="x-check" aria-pressed="${!!ui.examCheck}" title="Marca qué criterios cumples ya (no resta puntos)">🔎 Comprobar</button>
+                <button class="btn btn-ghost" id="x-skip">⏭ Saltar</button>
+                <span class="spacer"></span>
+                <button class="btn btn-ghost x-quit" id="x-quit" title="Termina ahora: lo que falte cuenta como 0">Terminar</button>
+              </div>`}`;
+    }
+    el.querySelectorAll('[data-start]').forEach(b => b.addEventListener('click', () => startExam(+b.dataset.start)));
+    const on = (id, fn) => { const b = $(id); if (b) b.addEventListener('click', () => { fn(); focusInput(); }); };
+    on('x-hint', examHint);
+    on('x-check', () => { ui.examCheck = !ui.examCheck; renderExam(); });
+    on('x-skip', skipExercise);
+    on('x-next', nextExercise);
+    on('x-quit', () => { if (confirm('¿Terminar el examen ahora? Los ejercicios que falten valdrán 0 puntos.')) finishExam(); });
+    const done = el.querySelector('.m-done');
+    if (done && matchMedia('(min-width: 1000px)').matches) done.scrollIntoView({ block: 'nearest' });
+  }
+
   /* ══════════════ Modo libre: sugerencias ══════════════ */
   function suggestions(s) {
     if (!s.initialized) return ['git init', 'ls', 'cat quijote.txt', 'help'];
@@ -476,8 +634,13 @@
 
   function renderAll() {
     document.querySelectorAll('.mode-tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === mode)));
-    $('reset-btn').title = mode === 'free' ? 'Borra el repositorio y vuelve a los textos originales' : 'Vuelve a empezar esta misión';
+    $('reset-btn').title = mode === 'free' ? 'Borra el repositorio y vuelve a los textos originales' : mode === 'exam' ? 'Vuelve a empezar este ejercicio (no resta puntos)' : 'Vuelve a empezar esta misión';
+    $('reset-btn').disabled = mode === 'exam' && !(exam && exam.phase === 'run');
+    $('explain-toggle').disabled = mode === 'exam';
+    $('explain-toggle').title = mode === 'exam' ? 'En el examen no hay explicaciones: solo los mensajes de git' : 'Explicar qué hace cada comando';
+    $('explain-toggle').setAttribute('aria-pressed', String(explaining()));
     renderMission();
+    renderExam();
     renderFree();
     renderAreas();
     renderRemote();
@@ -511,7 +674,7 @@
     s.files[editing] = text;
     editor.close();
     say(`# ${editing} ${changed ? 'guardado' : 'sin cambios'}`);
-    if (changed && ui.explain) explain(s.initialized
+    if (changed && explaining()) explain(s.initialized
       ? (G.MARKER.test(text) ? `Aún quedan marcadores de conflicto en ${editing}.` : `Has cambiado ${editing} en tu directorio de trabajo. Git lo ve, pero no lo guardará hasta que hagas git add y git commit.`)
       : `Has cambiado ${editing}. Sin repositorio, git no sabe nada de esto.`);
     afterChange(before, ['edit ' + editing]);
@@ -700,6 +863,9 @@
       if (!confirm('¿Borrar el repositorio y volver a los textos originales?')) return;
       free = freshFree();
       Object.assign(ui, { selected: null, compare: null, file: null, cmdDiff: null, fresh: null, flashes: new Set() });
+    } else if (mode === 'exam') {
+      if (!exam || exam.phase !== 'run') return;
+      restartExercise();
     } else startMission(prog.current);
     persist();
     welcome();

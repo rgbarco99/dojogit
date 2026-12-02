@@ -470,6 +470,14 @@ test('clone, ramas remotas, switch automático y push --delete', () => {
   assert.match(sh(s, `git clone ${URL}`).text, /ya existe/);
 });
 
+test('push --tags no necesita que la rama actual tenga upstream', () => {
+  const s = G.script(repo(), [`git remote add origin ${URL}`, 'git push -u origin main', 'git tag -a v1 -m "Uno"', 'git switch -c suelta']);
+  const r = sh(s, 'git push --tags');
+  assert.ok(r.ok, r.text);
+  assert.equal(s.server[URL].tags.v1.target, s.refs.tags.v1.target);
+  assert.match(sh(s, 'git push').text, /no tiene una rama upstream/);
+});
+
 test('Un estado de la v1 se actualiza sin perder nada', () => {
   const s = repo();
   delete s.refs.remotes; delete s.remotes; delete s.upstream; delete s.server;

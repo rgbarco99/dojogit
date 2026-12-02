@@ -2171,12 +2171,13 @@
       if (!Object.keys(s.remotes).length) throw failX('Aún no hay ningún remoto al que subir. Añádelo con git remote add origin <url>.',
         'fatal: No hay destino configurado para push.', 'Especifica la URL desde la línea de comandos o configura un repositorio remoto usando', '',
         '    git remote add <nombre> <url>', '', 'y luego haz push usando el nombre del remoto', '', '    git push <nombre>');
-      if (!cur) throw fail('fatal: No estás en una rama actualmente.', 'Para hacer push de la historia hasta el HEAD actual, usa', '', '    git push origin HEAD:<nombre-de-rama-remota>');
-      const up = s.upstream[cur];
-      if (!up) throw failX(`${cur} aún no está enlazada con ninguna rama del remoto. La primera vez usa git push -u ${defaultRemote(s)} ${cur}: sube la rama y recuerda el enlace para los próximos push y pull.`,
+      const up = cur && s.upstream[cur];
+      if (o.tags && !up) remote = defaultRemote(s);
+      else if (!cur) throw fail('fatal: No estás en una rama actualmente.', 'Para hacer push de la historia hasta el HEAD actual, usa', '', '    git push origin HEAD:<nombre-de-rama-remota>');
+      else if (!up) throw failX(`${cur} aún no está enlazada con ninguna rama del remoto. La primera vez usa git push -u ${defaultRemote(s)} ${cur}: sube la rama y recuerda el enlace para los próximos push y pull.`,
         `fatal: La rama actual ${cur} no tiene una rama upstream.`, 'Para empujar la rama actual y configurar el remoto como upstream, usa', '',
         `    git push --set-upstream ${defaultRemote(s)} ${cur}`);
-      remote = splitUp(up)[0];
+      if (!remote) remote = splitUp(up)[0];
     }
     const { url, repo } = remoteRepo(s, remote);
     const pairs = [];

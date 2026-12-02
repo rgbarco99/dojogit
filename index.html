@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=5">
+  <link rel="stylesheet" href="css/app.css?v=6">
 </head>
 <body>
 
@@ -27,8 +27,9 @@
       <span>Dojo<span class="grad">.git</span></span>
     </a>
     <nav class="modes" role="tablist" aria-label="Modo">
-      <button class="mode-tab" role="tab" data-mode="missions" aria-selected="true">🎯 Misiones</button>
-      <button class="mode-tab" role="tab" data-mode="free" aria-selected="false">🧪 Modo libre</button>
+      <button class="mode-tab" role="tab" data-mode="missions" aria-selected="true">🎯 <span class="lbl-m">Misiones</span></button>
+      <button class="mode-tab" role="tab" data-mode="exam" aria-selected="false">📝 <span class="lbl-m">Examen</span></button>
+      <button class="mode-tab" role="tab" data-mode="free" aria-selected="false">🧪 <span class="lbl-m">Modo libre</span></button>
     </nav>
     <div class="topbar-actions">
       <button class="ghost-btn" id="cheat-open" title="Chuleta de comandos">📜 <span class="lbl">Chuleta</span></button>
@@ -45,6 +46,7 @@
     <!-- Guía: misión actual o modo libre -->
     <aside class="guide" aria-label="Guía">
       <section class="mission" id="mission" aria-live="polite"></section>
+      <section class="mission exam" id="exam" aria-live="polite"></section>
 
       <section class="free-intro" id="free-intro" hidden>
         <div>
@@ -169,11 +171,12 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="js/texts.js?v=5"></script>
-  <script src="js/docs.js?v=5"></script>
-  <script src="js/git.js?v=5"></script>
-  <script src="js/missions.js?v=5"></script>
-  <script src="js/graph.js?v=5"></script>
-  <script src="js/app.js?v=5"></script>
+  <script src="js/texts.js?v=6"></script>
+  <script src="js/docs.js?v=6"></script>
+  <script src="js/git.js?v=6"></script>
+  <script src="js/missions.js?v=6"></script>
+  <script src="js/exam.js?v=6"></script>
+  <script src="js/graph.js?v=6"></script>
+  <script src="js/app.js?v=6"></script>
 </body>
 </html>
