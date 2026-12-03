@@ -167,6 +167,12 @@
     return seen;
   }
   const isAncestor = (s, a, b) => ancestors(s, b).has(a);
+  /** Commits a los que llega alguna rama, tag o rama remota. */
+  const onSomeRef = s => {
+    const seen = new Set();
+    for (const id of [...Object.values(s.refs.heads), ...Object.values(s.refs.tags).map(t => t.target), ...Object.values(s.refs.remotes)]) for (const c of ancestors(s, id)) seen.add(c);
+    return seen;
+  };
   function mergeBase(s, a, b) {
     const A = ancestors(s, a);
     let best = null;
@@ -1172,7 +1178,10 @@
     res.actions.push({ type: 'select', id: target });
     const lost = old && old !== target && !isAncestor(s, old, target) ? ` El commit ${short(old)} ya no está en ninguna rama, pero no se ha borrado: búscalo con git reflog.` : '';
     const where = branchName(s) ? `la rama ${branchName(s)}` : 'HEAD';
-    if (old === target) {
+    if (old === target && rev && !/^HEAD$|^@$/.test(rev)) {
+      const lostOnes = [...new Set(s.reflog.map(e => e.id))].filter(id => s.objects[id] && !onSomeRef(s).has(id));
+      res.explain.push(`HEAD ya estaba en ${short(target)} («${firstLine(s.objects[target].message)}»): este reset no ha movido nada.${lostOnes.length ? ` Si buscas un commit perdido, no es la primera línea del reflog (esa es siempre donde estás ahora): ${lostOnes.map(id => `${short(id)} («${firstLine(s.objects[id].message)}»)`).join(', ')} ya no está en ninguna rama.` : ''}`);
+    } else if (old === target) {
       res.explain.push(mode === 'hard'
         ? '⚠ reset --hard HEAD descarta todos los cambios de staging y del directorio de trabajo en archivos seguidos. Lo no guardado en un commit se pierde.'
         : mode === 'mixed' ? 'git reset (sin commit) vacía staging: lo que habías añadido vuelve a estar solo en el directorio de trabajo.' : 'reset --soft a HEAD no cambia nada.');
@@ -1562,7 +1571,9 @@
       const deco = i === 0 ? decoParts(s, e.id, 'hash') : [];
       res.out.push(P([short(e.id), 'hash'], ...deco, [` HEAD@{${i}}: `, 'dim'], [e.msg, '']));
     });
-    res.explain.push('El reflog es el diario de HEAD: cada vez que se mueve, queda apuntado. Es tu red de seguridad: aunque un commit ya no esté en ninguna rama (tras un reset, por ejemplo), aquí ves su hash y lo puedes recuperar con git reset --hard <hash> o git branch rescate <hash>.');
+    const refd = onSomeRef(s);
+    const lostOnes = [...new Set(s.reflog.map(e => e.id))].filter(id => s.objects[id] && !refd.has(id));
+    res.explain.push(`El reflog es el diario de HEAD: cada vez que se mueve, queda apuntado. La primera línea (HEAD@{0}) es donde estás ahora; las de abajo, donde estuviste antes. Aunque un commit ya no esté en ninguna rama (tras un reset, por ejemplo), aquí ves su hash y lo puedes recuperar con git reset --hard seguido del hash, o con git branch rescate seguido del hash.${lostOnes.length ? ` Ahora mismo, ${lostOnes.map(id => `${short(id)} («${firstLine(s.objects[id].message)}»)`).join(', ')} ${lostOnes.length > 1 ? 'no están' : 'no está'} en ninguna rama.` : ''}`);
   };
 
   GIT.blame = (s, args, res) => {

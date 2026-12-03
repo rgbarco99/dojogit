@@ -211,7 +211,7 @@
       ]),
       steps: [
         { text: 'Busca el commit perdido: <code>git reflog</code>', look: true, check: (s, c) => ran(c, /^git reflog/) },
-        { text: 'Recupéralo: <code>git reset --hard &lt;hash&gt;</code>, con el hash de «Añade las Coplas de Manrique» que ves en el reflog', check: s => reach(s, G.headId(s)).has(findCommit(s, 'Añade las Coplas de Manrique')) },
+        { text: 'Recupéralo: <code>git reset --hard &lt;hash&gt;</code>, usando el hash de la línea <b>«commit: Añade las Coplas de Manrique»</b> del reflog (no el de la primera línea: ese es donde ya estás)', check: s => reach(s, G.headId(s)).has(findCommit(s, 'Añade las Coplas de Manrique')) },
         { text: 'Ahora deshaz ese último commit conservando sus cambios: <code>git reset --soft HEAD~1</code>', check: s => headMsg(s) === 'Firma de Calderón' && G.status(s).staged.some(x => x.p === 'coplas.txt') },
         { text: 'Vuelve a confirmarlo (con el mensaje que quieras) y fíjate en que el hash es distinto', check: s => 'coplas.txt' in headTree(s) && G.headId(s) !== findCommit(s, 'Añade las Coplas de Manrique') && reach(s, G.headId(s)).has(findCommit(s, 'Firma de Calderón')) },
       ],
